@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
-import { snapToGrid } from '../src/core/geometry.js';
+import { rectAt, snapToGrid } from '../src/core/geometry.js';
 import { cursorFor } from '../src/ui/cursorModel.js';
 
 // Load the class without GNOME imports; these tests exercise its actor protocol only.
@@ -18,7 +18,7 @@ const Overlay = vm.runInNewContext(source, {
     },
     global: { stage: { get_actor_at_pos: () => null, get_event_actor: () => null } },
     cursorFor,
-    contains: () => true,
+    rectAt,
     physicalRect: (rect) => rect,
     snapToGrid,
 });

@@ -1,5 +1,8 @@
 import {
     contains,
+    rectAt,
+    handles,
+    arrowPoints,
     inside,
     intersect,
     fromPoints,
@@ -12,11 +15,6 @@ import {
 } from './geometry.js';
 import { CommandHistory } from './history.js';
 
-const cloneAnnotation = (annotation) => {
-    if (typeof structuredClone === 'function') return structuredClone(annotation);
-    // Annotations contain only primitive fields, so a spread also works in runtimes without structuredClone.
-    return { ...annotation };
-};
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const startOf = (annotation) => ({ x: annotation.x1, y: annotation.y1 });
 const endOf = (annotation) => ({ x: annotation.x2, y: annotation.y2 });
@@ -65,12 +63,54 @@ function lineDistance(point, a, b) {
     return Math.hypot(point.x - a.x - t * dx, point.y - a.y - t * dy);
 }
 
+// Closest point on an ellipse, using the same monotone root as the ellipse shader.
+function ellipseDistance(x, y, rx, ry) {
+    x = Math.abs(x);
+    y = Math.abs(y);
+    if (rx < ry) {
+        [rx, ry] = [ry, rx];
+        [x, y] = [y, x];
+    }
+    const rx2 = rx * rx;
+    const ry2 = ry * ry;
+    if (y === 0) {
+        const gap = rx2 - ry2;
+        if (rx * x >= gap) return Math.abs(x - rx);
+        const closestX = (rx2 * x) / gap;
+        return Math.hypot(x - closestX, ry * Math.sqrt(Math.max(0, 1 - (closestX * closestX) / rx2)));
+    }
+    let lo = ry * y - ry2;
+    let hi = Math.hypot(rx * x, ry * y);
+    for (let i = 0; i < 48; i++) {
+        const t = (lo + hi) / 2;
+        if (t === lo || t === hi) break;
+        const qx = (rx * x) / (t + rx2);
+        const qy = (ry * y) / (t + ry2);
+        if (qx * qx + qy * qy > 1) lo = t;
+        else hi = t;
+    }
+    const t = hi;
+    return Math.hypot(x - (rx2 * x) / (t + rx2), y - (ry2 * y) / (t + ry2));
+}
+
+function hasVisibleGeometry(annotation) {
+    const { width, height } = annotationRect(annotation);
+    return annotation.type === 'arrow' ? width > 0 || height > 0 : width > 0 && height > 0;
+}
+
+function draggedHandle(rect, handle, start, point) {
+    const origin = handles(rect).find((h) => h.id === handle);
+    return { x: origin.x + point.x - start.x, y: origin.y + point.y - start.y };
+}
+
 export function annotationHit(annotation, point) {
     const rect = annotationRect(annotation);
     const tolerance = Math.max(5, annotation.width / 2 + 2);
     switch (annotation.type) {
-        case 'arrow':
-            return lineDistance(point, startOf(annotation), endOf(annotation)) <= tolerance;
+        case 'arrow': {
+            const [tail, tip, wingA, wingB] = arrowPoints(annotation).map(([x, y]) => ({ x, y }));
+            return [tail, wingA, wingB].some((end) => lineDistance(point, end, tip) <= tolerance);
+        }
         case 'pixelate':
         case 'highlighter':
         case 'text':
@@ -96,9 +136,11 @@ export function annotationHit(annotation, point) {
         case 'circle': {
             const rx = rect.width / 2,
                 ry = rect.height / 2;
-            if (!rx || !ry) return lineDistance(point, startOf(annotation), endOf(annotation)) <= tolerance;
-            const normalized = Math.hypot((point.x - rect.x - rx) / rx, (point.y - rect.y - ry) / ry);
-            return Math.abs(normalized - 1) * Math.min(rx, ry) <= tolerance;
+            if (!rx || !ry) return false;
+            const x = point.x - rect.x - rx;
+            const y = point.y - rect.y - ry;
+            if (Math.abs(x) > rx + tolerance || Math.abs(y) > ry + tolerance) return false;
+            return ellipseDistance(x, y, rx, ry) <= tolerance;
         }
         case 'marker':
             return distance(point, startOf(annotation)) <= markerRadius(annotation.width);
@@ -194,9 +236,9 @@ export class Editor {
             if (handle) return { kind: 'annotation-handle', handle };
         }
         if (selectionHandle) return { kind: 'selection-handle', handle: selectionHandle };
-        const hit = [...this.annotations].reverse().find((annotation) => annotationHit(annotation, point));
-        if (hit) return { kind: 'annotation', id: hit.id };
-        return { kind: contains(this.selection, point) ? 'selection' : 'outside' };
+        if (!contains(this.selection, point)) return { kind: 'outside' };
+        const hit = this.annotations.findLast((annotation) => annotationHit(annotation, point));
+        return hit ? { kind: 'annotation', id: hit.id } : { kind: 'selection' };
     }
 
     // Idle: only the selection handles react; everything else inside the selection is inert.
@@ -211,26 +253,13 @@ export class Editor {
         return { kind: contains(this.selection, point) ? 'canvas' : 'outside' };
     }
 
-    _monitorAt(point) {
-        // Half-open boundaries assign a shared monitor edge to exactly one monitor.
-        return (
-            this.monitors.find(
-                (monitor) =>
-                    point.x >= monitor.x &&
-                    point.y >= monitor.y &&
-                    point.x < monitor.x + monitor.width &&
-                    point.y < monitor.y + monitor.height,
-            ) ?? null
-        );
-    }
-
     _windowAt(point, monitor) {
-        const window = this.windows.find((rect) => contains(rect, point));
+        const window = rectAt(this.windows, point);
         return window && monitor ? intersect(window, monitor) : null;
     }
 
     _monitorRect(monitor) {
-        return monitor && { x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height };
+        return monitor ? { x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height } : null;
     }
 
     get sizeTarget() {
@@ -283,7 +312,7 @@ export class Editor {
     }
 
     selectMonitor(point) {
-        const monitor = this._monitorAt(point);
+        const monitor = rectAt(this.monitors, point);
         if (!monitor) return false;
         this.monitor = monitor;
         this.selection = this._monitorRect(monitor);
@@ -293,13 +322,24 @@ export class Editor {
 
     pointerDown(point, { clickCount = 1 } = {}) {
         if (!this.selection) return this._beginSelect(point);
-        if (this.tool === null) return this._pointerDownIdle(point);
-        if (this.tool === 'select') return this._pointerDownSelect(point, clickCount);
-        return this._pointerDownWithTool(point);
+        const target = this.hitTarget(point);
+        if (target.kind === 'selection-handle') {
+            if (this.tool === 'select') this.selectedId = null;
+            this._gesture = {
+                kind: 'selection-resize',
+                handle: target.handle,
+                start: point,
+                original: { ...this.selection },
+            };
+            return null;
+        }
+        if (this.tool === 'select') return this._pointerDownSelect(point, clickCount, target);
+        if (target.kind === 'canvas') return this._pointerDownWithTool(point);
+        return null;
     }
 
     _beginSelect(point) {
-        const monitor = this._monitorAt(point);
+        const monitor = rectAt(this.monitors, point);
         if (monitor) {
             this.monitor = monitor;
             this._gesture = { kind: 'select', start: point, monitor, window: this._windowAt(point, monitor) };
@@ -321,12 +361,6 @@ export class Editor {
     }
 
     _pointerDownWithTool(point) {
-        const handle = handleAt(this.selection, point);
-        if (handle && !inside(this.selection, point)) {
-            this._gesture = { kind: 'selection-resize', handle, start: point, original: { ...this.selection } };
-            return null;
-        }
-        if (!contains(this.selection, point)) return null;
         if (this.tool === 'text') return { newText: { ...point } };
         if (this.tool === 'marker') {
             const before = this._snapshot();
@@ -345,54 +379,32 @@ export class Editor {
         return distance(point, endOf(selected)) <= HANDLE_HIT ? 'end' : null;
     }
 
-    // Idle (no tool): only the eight selection handles act; nothing else is selectable or movable.
-    _pointerDownIdle(point) {
-        const handle = handleAt(this.selection, point);
-        if (handle) this._gesture = { kind: 'selection-resize', handle, start: point, original: { ...this.selection } };
-        return null;
-    }
-
-    // The Select and move tool: select, move and resize annotations, move and resize the selection.
-    _pointerDownSelect(point, clickCount) {
-        const selected = this._selected();
-        if (selected && !['text', 'marker'].includes(selected.type)) {
-            const handle = this._selectedHandleAt(selected, point);
-            if (handle) {
-                this._gesture = {
-                    kind: 'annotation-resize',
-                    handle,
-                    start: point,
-                    original: cloneAnnotation(selected),
-                    before: this._snapshot(),
-                };
-                return null;
-            }
-        }
-        const selectionHandle = handleAt(this.selection, point);
-        if (selectionHandle) {
-            this.selectedId = null;
+    // The Select and move tool consumes the same target as cursor feedback.
+    _pointerDownSelect(point, clickCount, target) {
+        if (target.kind === 'annotation-handle') {
             this._gesture = {
-                kind: 'selection-resize',
-                handle: selectionHandle,
+                kind: 'annotation-resize',
+                handle: target.handle,
                 start: point,
-                original: { ...this.selection },
+                original: { ...this._selected() },
+                before: this._snapshot(),
             };
             return null;
         }
-        const hit = [...this.annotations].reverse().find((annotation) => annotationHit(annotation, point));
-        if (hit) {
-            this.selectedId = hit.id;
+        if (target.kind === 'annotation') {
+            this.selectedId = target.id;
+            const hit = this._selected();
             if (hit.type === 'text' && clickCount >= 2) return { editText: hit.id };
             this._gesture = {
                 kind: 'annotation-move',
                 start: point,
-                original: cloneAnnotation(hit),
+                original: { ...hit },
                 before: this._snapshot(),
             };
             return null;
         }
         this.selectedId = null;
-        if (contains(this.selection, point))
+        if (target.kind === 'selection')
             this._gesture = { kind: 'selection-move', start: point, original: { ...this.selection } };
         return null;
     }
@@ -401,7 +413,7 @@ export class Editor {
         const gesture = this._gesture;
         if (!gesture) {
             if (!this.selection) {
-                const monitor = this._monitorAt(point);
+                const monitor = rectAt(this.monitors, point);
                 // With no window under the pointer, a click selects the monitor, so the hover shows it.
                 this.hover = this._windowAt(point, monitor) ?? this._monitorRect(monitor);
             }
@@ -429,7 +441,11 @@ export class Editor {
                 );
                 break;
             case 'selection-resize':
-                this.selection = this._resizeSelection(gesture.original, gesture.handle, point);
+                this.selection = this._resizeSelection(
+                    gesture.original,
+                    gesture.handle,
+                    draggedHandle(gesture.original, gesture.handle, gesture.start, point),
+                );
                 break;
             default:
                 this._transformAnnotation(gesture, point);
@@ -448,15 +464,38 @@ export class Editor {
             annotation.y2 = gesture.original.y2 + dy;
         } else if (['start', 'end'].includes(gesture.handle)) {
             const end = gesture.handle === 'start' ? 1 : 2;
-            annotation[`x${end}`] = point.x;
-            annotation[`y${end}`] = point.y;
+            const other = end === 1 ? 2 : 1;
+            const x = gesture.original[`x${end}`] + point.x - gesture.start.x;
+            const y = gesture.original[`y${end}`] + point.y - gesture.start.y;
+            if (x === annotation[`x${other}`] && y === annotation[`y${other}`]) return;
+            annotation[`x${end}`] = x;
+            annotation[`y${end}`] = y;
         } else {
-            const rect = resizeRect(annotationRect(gesture.original), gesture.handle, point);
-            annotation.x1 = rect.x;
-            annotation.y1 = rect.y;
-            annotation.x2 = rect.x + rect.width;
-            annotation.y2 = rect.y + rect.height;
+            this._resizeAnnotation(annotation, gesture, point);
         }
+    }
+
+    _resizeAnnotation(annotation, gesture, point) {
+        const original = annotationRect(gesture.original);
+        const rect = resizeRect(
+            original,
+            gesture.handle,
+            draggedHandle(original, gesture.handle, gesture.start, point),
+        );
+        if (!rect.width || !rect.height) return;
+        if (
+            rect.x === original.x &&
+            rect.y === original.y &&
+            rect.width === original.width &&
+            rect.height === original.height
+        ) {
+            Object.assign(annotation, gesture.original);
+            return;
+        }
+        annotation.x1 = rect.x;
+        annotation.y1 = rect.y;
+        annotation.x2 = rect.x + rect.width;
+        annotation.y2 = rect.y + rect.height;
     }
 
     pointerUp(point, options = {}) {
@@ -472,7 +511,7 @@ export class Editor {
             this.draft = null;
             this.hover = null;
         } else if (gesture.kind === 'draw') {
-            if (distance(gesture.start, point) > 0) {
+            if (hasVisibleGeometry(this.draft)) {
                 this.annotations.push(this.draft);
                 this._commit(gesture.before);
             }
@@ -534,7 +573,7 @@ export class Editor {
     }
 
     undo() {
-        const annotations = this.history.undo();
+        const annotations = this.history.undo(this.annotations);
         if (!annotations) return false;
         this.annotations = annotations;
         if (!this._selected()) this.selectedId = null;
@@ -542,7 +581,7 @@ export class Editor {
     }
 
     redo() {
-        const annotations = this.history.redo();
+        const annotations = this.history.redo(this.annotations);
         if (!annotations) return false;
         this.annotations = annotations;
         if (!this._selected()) this.selectedId = null;

@@ -5,7 +5,7 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import { markerNumbers } from '../core/editor.js';
-import { markerRadius, snapToGrid } from '../core/geometry.js';
+import { markerRadius, rectAt, snapToGrid } from '../core/geometry.js';
 import { textFont } from '../rendering/annotations.js';
 import {
     arrowBounds,
@@ -396,14 +396,7 @@ export class AnnotationActors {
     }
 
     _monitorScale(selection) {
-        const monitor = this.snapshot.monitors?.find(
-            (m) =>
-                selection &&
-                selection.x >= m.x &&
-                selection.y >= m.y &&
-                selection.x < m.x + m.width &&
-                selection.y < m.y + m.height,
-        );
+        const monitor = selection && rectAt(this.snapshot.monitors ?? [], selection);
         return monitor?.scale ?? monitor?.scaleFactor ?? this.snapshot.scale ?? 1;
     }
 

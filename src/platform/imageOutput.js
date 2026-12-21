@@ -21,41 +21,81 @@ function resolveFolder(folder) {
     return folder;
 }
 
-function ensureDirectory(directory) {
-    if (!GLib.path_is_absolute(directory)) throw new Error('The folder must be an absolute path or start with ~/');
-    const dir = Gio.File.new_for_path(directory);
-    try {
-        dir.make_directory_with_parents(null);
-    } catch (error) {
-        if (!error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.EXISTS)) throw error;
-    }
-    return dir;
+// Keep the callback-based bindings local instead of changing GNOME Shell's Gio prototypes.
+function io(object, method, ...args) {
+    return new Promise((resolve, reject) => {
+        object[`${method}_async`](...args, GLib.PRIORITY_DEFAULT, null, (_source, result) => {
+            try {
+                resolve(object[`${method}_finish`](result));
+            } catch (error) {
+                reject(error);
+            }
+        });
+    });
 }
 
-// Creates the first free Screenshot_<timestamp>[-n].<extension>; an existing file bumps the suffix.
-function createUniqueFile(dir, timestamp, extension) {
-    for (let n = 0; ; n++) {
-        const suffix = n ? `-${n}` : '';
-        const file = dir.get_child(`Screenshot_${timestamp}${suffix}.${extension}`);
+async function makeDirectory(dir) {
+    try {
+        await io(dir, 'make_directory');
+    } catch (error) {
+        if (error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.EXISTS)) return;
+        if (!error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND)) throw error;
+        const parent = dir.get_parent();
+        if (!parent) throw error;
+        await makeDirectory(parent);
+        // Another save may create this directory while we await its parent.
         try {
-            return { file, stream: file.create(Gio.FileCreateFlags.NONE, null) };
-        } catch (error) {
-            if (!error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.EXISTS)) throw error;
+            await io(dir, 'make_directory');
+        } catch (retryError) {
+            if (!retryError.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.EXISTS)) throw retryError;
         }
     }
 }
 
-function discardFile(file, stream) {
+async function ensureDirectory(directory) {
+    if (!GLib.path_is_absolute(directory)) throw new Error('The folder must be an absolute path or start with ~/');
+    const dir = Gio.File.new_for_path(directory);
+    await makeDirectory(dir);
+    return dir;
+}
+
+// Creates the first free Screenshot_<timestamp>[-n].<extension>; an existing file bumps the suffix.
+async function createUniqueFile(dir, timestamp, extension, isCancelled) {
+    for (let n = 0; !isCancelled(); n++) {
+        const suffix = n ? `-${n}` : '';
+        const file = dir.get_child(`Screenshot_${timestamp}${suffix}.${extension}`);
+        try {
+            return { file, stream: await io(file, 'create', Gio.FileCreateFlags.NONE) };
+        } catch (error) {
+            if (!error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.EXISTS)) throw error;
+        }
+    }
+    return null;
+}
+
+async function discardFile(file, stream) {
     try {
-        stream.close(null);
+        await io(stream, 'close');
     } catch (_) {
         /* preserve original error */
     }
     try {
-        file.delete(null);
+        await io(file, 'delete');
     } catch (_) {
         /* preserve original error */
     }
+}
+
+function saveJpeg(pixbuf, stream) {
+    return new Promise((resolve, reject) => {
+        opaque(pixbuf).save_to_streamv_async(stream, 'jpeg', [], [], null, (_source, result) => {
+            try {
+                resolve(GdkPixbuf.Pixbuf.save_to_stream_finish(result));
+            } catch (error) {
+                reject(error);
+            }
+        });
+    });
 }
 
 export class ImageOutput {
@@ -89,25 +129,36 @@ export class ImageOutput {
         // Validate the folder before rendering: render() may close the overlay, and a configuration
         // error must still leave the session open so the user can retry.
         const prepared = this._time('export-file-prepare');
-        const dir = ensureDirectory(resolveFolder(folder));
+        const dir = await ensureDirectory(resolveFolder(folder));
         const jpeg = ['jpg', 'jpeg'].includes(format.toLowerCase());
         const extension = jpeg ? 'jpg' : 'png';
         const timestamp = snapshot.capturedAt ?? GLib.DateTime.new_now_local().format('%Y-%m-%d_%H-%M-%S');
-        const { file, stream } = createUniqueFile(dir, timestamp, extension);
+        const reserved = await createUniqueFile(dir, timestamp, extension, isCancelled);
         prepared();
+        if (!reserved) return null;
+        const { file, stream } = reserved;
         try {
+            // The overlay may have been destroyed while the directory or file was being created.
+            if (isCancelled()) {
+                await discardFile(file, stream);
+                return null;
+            }
             const { pixbuf, pngBytes } = await this.render(snapshot, selection, annotations, monitor, operation);
             if (isCancelled()) {
-                discardFile(file, stream);
+                await discardFile(file, stream);
                 return null;
             }
             const written = this._time(jpeg ? 'export-jpeg-and-write' : 'export-png-write');
-            if (jpeg) opaque(pixbuf).save_to_streamv(stream, 'jpeg', [], [], null);
-            else stream.write_all(pngBytes.get_data(), null);
-            stream.close(null);
+            if (jpeg) await saveJpeg(pixbuf, stream);
+            else {
+                // The input stream owns GBytes for the full asynchronous transfer.
+                const source = Gio.MemoryInputStream.new_from_bytes(pngBytes);
+                await io(stream, 'splice', source, Gio.OutputStreamSpliceFlags.CLOSE_SOURCE);
+            }
+            await io(stream, 'close');
             written();
         } catch (error) {
-            discardFile(file, stream);
+            await discardFile(file, stream);
             throw error;
         }
         operation.onComplete?.();

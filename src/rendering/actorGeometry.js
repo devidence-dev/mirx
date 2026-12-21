@@ -1,4 +1,4 @@
-import { markerRadius } from '../core/geometry.js';
+import { arrowPoints, markerRadius } from '../core/geometry.js';
 
 /** Geometry is in logical stage pixels. */
 export function rectangleGeometry(a) {
@@ -9,21 +9,6 @@ export function rectangleGeometry(a) {
         h = Math.abs(a.y2 - a.y1);
     if (a.type === 'highlighter') return { x, y, width: w, height: h };
     return { x: x - width / 2, y: y - width / 2, width: w + width, height: h + width };
-}
-
-// Tail, tip and the two head-stroke ends, in logical stage pixels.
-function arrowPoints(a) {
-    const width = Math.max(1, a.width || 3);
-    const angle = Math.atan2(a.y2 - a.y1, a.x2 - a.x1);
-    const head = Math.max(12, width * 4);
-    return [
-        [a.x1, a.y1],
-        [a.x2, a.y2],
-        ...[-1, 1].map((sign) => [
-            a.x2 - head * Math.cos(angle + (sign * Math.PI) / 6),
-            a.y2 - head * Math.sin(angle + (sign * Math.PI) / 6),
-        ]),
-    ];
 }
 
 // Box around the round-capped strokes: half the stroke plus one logical pixel for the antialiasing fringe.

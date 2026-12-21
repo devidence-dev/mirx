@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import { Editor } from '../src/core/editor.js';
-import { contains, handles, physicalRect, snapToGrid } from '../src/core/geometry.js';
+import { rectAt, handles, physicalRect, snapToGrid } from '../src/core/geometry.js';
 import { decorationRect } from '../src/ui/decorations.js';
 import { cursorFor } from '../src/ui/cursorModel.js';
 
@@ -124,7 +124,7 @@ function fixture() {
             get_pointer: () => [10, 20],
             stage: { width: 2080, height: 820, get_event_actor: () => null, get_actor_at_pos: () => null },
         },
-        contains,
+        rectAt,
         handles,
         physicalRect,
         snapToGrid,
@@ -416,4 +416,13 @@ test('inline text editor snaps its container to the physical grid while the mode
     assert.ok(Math.abs(actor.position[0] - expected[0]) < 1e-9);
     assert.ok(Math.abs(actor.position[1] - expected[1]) < 1e-9);
     assert.deepEqual(point, { x: 31, y: 41 }); // the model is not snapped
+});
+
+test('guides, magnifier and capture selection agree on the shared monitor edge', () => {
+    const f = fixture();
+    f.overlay._motion(event(800, 200));
+    assert.equal(last(f.guides).monitor, monitors[1]);
+    assert.equal(last(f.magnifier).monitor, monitors[1]);
+    f.editor.selectMonitor({ x: 800, y: 200 });
+    assert.equal(f.editor.monitor, monitors[1]);
 });

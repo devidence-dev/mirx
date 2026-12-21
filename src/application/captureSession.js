@@ -1,3 +1,6 @@
+// GNOME keeps modules loaded across extension enable/disable cycles.
+let latestCopy = 0;
+
 /** Coordinates one editor session through injected capture, view and output ports. */
 export class CaptureSession {
     constructor({
@@ -23,7 +26,6 @@ export class CaptureSession {
         this._generation = 0;
         this._active = false;
         this._exporting = false;
-        this._copies = 0;
         this._disposed = false;
         this._view = null;
     }
@@ -84,7 +86,7 @@ export class CaptureSession {
         const view = this._view;
         const config = this.settings();
         // A slower, older copy must not overwrite the clipboard after a newer one; saves are never superseded.
-        const copy = action === 'copy' ? ++this._copies : 0;
+        const copy = action === 'copy' ? ++latestCopy : 0;
         // Once the output holds the pixels the overlay closes; encoding and delivery finish in the background.
         let captured = false;
         const operation = {
@@ -95,7 +97,7 @@ export class CaptureSession {
                 this.close();
                 closing();
             },
-            isCancelled: () => (!captured && generation !== this._generation) || (copy > 0 && copy !== this._copies),
+            isCancelled: () => (!captured && generation !== this._generation) || (copy > 0 && copy !== latestCopy),
             withExportContent: (callback) => view.withExportContent(callback),
         };
         const total = this.time('session-export');

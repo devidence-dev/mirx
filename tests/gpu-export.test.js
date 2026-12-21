@@ -4,6 +4,33 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { alignedPaintRect, physicalRect } from '../src/core/geometry.js';
 
+// Model asynchronous bindings, including errors delivered by the finish method.
+function complete(callback, run) {
+    queueMicrotask(() => {
+        let result;
+        try {
+            result = { value: run() };
+        } catch (error) {
+            result = { error };
+        }
+        callback(null, result);
+    });
+}
+
+function finish(result) {
+    if (result.error) throw result.error;
+    return result.value;
+}
+
+function gioMethods(object) {
+    for (const method of ['make_directory', 'create', 'delete', 'splice', 'close']) {
+        if (!object[method]) continue;
+        object[`${method}_async`] = (...args) => complete(args.at(-1), () => object[method](...args.slice(0, -3)));
+        object[`${method}_finish`] = finish;
+    }
+    return object;
+}
+
 async function load({ deferComposite = false } = {}) {
     const outputSource = (await readFile(new URL('../src/platform/imageOutput.js', import.meta.url), 'utf8'))
         .replace(/^import [^;]*;\n/gm, '')
@@ -14,13 +41,17 @@ async function load({ deferComposite = false } = {}) {
     const events = [];
     const bytes = { get_data: () => new Uint8Array([1, 2, 3]) };
     // The compositor returns RGBA; JPEG must be encoded from an opaque copy.
-    const opaque = { save_to_streamv: (...args) => events.push(['encode', 'opaque', ...args]) };
+    const opaque = {
+        save_to_streamv_async: (...args) =>
+            complete(args.at(-1), () => events.push(['encode', 'opaque', ...args.slice(0, -1)])),
+    };
     const pixbuf = {
         get_width: () => 800,
         get_height: () => 533,
         get_has_alpha: () => true,
         composite: (dest, ...args) => events.push(['composite', dest === opaque, ...args]),
-        save_to_streamv: (...args) => events.push(['encode', 'rgba', ...args]),
+        save_to_streamv_async: (...args) =>
+            complete(args.at(-1), () => events.push(['encode', 'rgba', ...args.slice(0, -1)])),
     };
     const stream = {
         closed: false,
@@ -36,25 +67,25 @@ async function load({ deferComposite = false } = {}) {
             return bytes;
         },
     };
-    const fileStream = {
-        write_all: (data) => events.push(['write', Array.from(data)]),
+    const fileStream = gioMethods({
+        splice: (source) => events.push(['write', Array.from(source.get_data())]),
         close: () => events.push('file-close'),
-    };
-    const file = {
+    });
+    const file = gioMethods({
         create: (flags) => {
             events.push(['create', flags]);
             return fileStream;
         },
         get_path: () => '/screenshots/image',
         delete: () => events.push('delete'),
-    };
-    const dir = {
-        make_directory_with_parents: () => events.push('mkdir'),
+    });
+    const dir = gioMethods({
+        make_directory: () => events.push('mkdir'),
         get_child: (name) => {
             events.push(name);
             return file;
         },
-    };
+    });
     const context = {
         alignedPaintRect,
         physicalRect,
@@ -69,6 +100,7 @@ async function load({ deferComposite = false } = {}) {
         Clutter: { PaintFlag: { NO_CURSORS: 7 } },
         Mtk: { Rectangle: { new: (...args) => args } },
         GLib: {
+            PRIORITY_DEFAULT: 0,
             path_is_absolute: (path) => path.startsWith('/'),
             get_monotonic_time: () => {
                 throw new Error('Disabled export profiling must not read the clock');
@@ -79,6 +111,7 @@ async function load({ deferComposite = false } = {}) {
             Colorspace: { RGB: 0 },
             InterpType: { NEAREST: 0 },
             Pixbuf: {
+                save_to_stream_finish: finish,
                 new: (...args) => {
                     events.push(['new', ...args]);
                     return { ...opaque, fill: () => {} };
@@ -87,6 +120,8 @@ async function load({ deferComposite = false } = {}) {
         },
         Gio: {
             MemoryOutputStream: { new_resizable: () => stream },
+            MemoryInputStream: { new_from_bytes: (data) => data },
+            OutputStreamSpliceFlags: { CLOSE_SOURCE: 1 },
             File: { new_for_path: () => dir },
             FileCreateFlags: { NONE: 0, PRIVATE: 1 },
             IOErrorEnum: { EXISTS: 2 },
@@ -228,7 +263,7 @@ test('PNG save writes the compositor bytes and JPG encodes the pixbuf', async ()
 
 test('save errors propagate and remove the partial file', async () => {
     const { Output, events, fileStream } = await load();
-    fileStream.write_all = () => {
+    fileStream.splice = () => {
         throw new Error('disk full');
     };
     await assert.rejects(
@@ -250,14 +285,16 @@ test('save reserves the file before capture and preserves the editor on creation
     const { Output, context, events } = await load();
     const denied = new Error('permission denied');
     denied.matches = () => false;
-    context.Gio.File.new_for_path = () => ({
-        make_directory_with_parents() {},
-        get_child: () => ({
-            create: () => {
-                throw denied;
-            },
-        }),
-    });
+    context.Gio.File.new_for_path = () =>
+        gioMethods({
+            make_directory() {},
+            get_child: () =>
+                gioMethods({
+                    create: () => {
+                        throw denied;
+                    },
+                }),
+        });
     let captured = false;
     await assert.rejects(
         new Output().save(
@@ -295,7 +332,7 @@ test('save removes its reserved file when rendering fails or is cancelled', asyn
             { folder: '/screenshots' },
             {
                 ...operation,
-                isCancelled: () => cancelled,
+                isCancelled: () => cancelled && events.some((event) => event[0] === 'create'),
             },
         );
         if (cancelled) await saving;
@@ -341,26 +378,26 @@ test('save accepts an existing directory, expands home paths and resolves collis
         const { Output, context, events } = await load();
         const exists = { matches: (_domain, code) => code === context.Gio.IOErrorEnum.EXISTS };
         let creates = 0;
-        const file = {
+        const file = gioMethods({
             create: () => {
                 if (creates++ === 0) throw exists;
-                return { write_all() {}, close() {} };
+                return gioMethods({ splice() {}, close() {} });
             },
             get_path: () => '/saved',
-        };
+        });
         context.GLib.get_home_dir = () => '/home/user';
         context.GLib.build_filenamev = (parts) => parts.join('/');
         context.Gio.File.new_for_path = (path) => {
             events.push(path);
-            return {
-                make_directory_with_parents() {
+            return gioMethods({
+                make_directory() {
                     throw exists;
                 },
                 get_child(name) {
                     events.push(name);
                     return file;
                 },
-            };
+            });
         };
         await new Output().save(snapshot, selection, [], monitor, { folder }, operation);
         assert.ok(events.includes(folder === '~' ? '/home/user' : '/home/user/Pictures'));
@@ -373,11 +410,12 @@ test('directory creation failure propagates without completion or notification',
     const { Output, context, events } = await load();
     const denied = new Error('permission denied');
     denied.matches = () => false;
-    context.Gio.File.new_for_path = () => ({
-        make_directory_with_parents() {
-            throw denied;
-        },
-    });
+    context.Gio.File.new_for_path = () =>
+        gioMethods({
+            make_directory() {
+                throw denied;
+            },
+        });
     await assert.rejects(
         new Output({ notify: () => events.push('notify') }).save(
             snapshot,
@@ -476,4 +514,62 @@ test('capture is announced after readback and before the PNG completes', async (
     const captured = events.indexOf('captured');
     assert.equal(events[captured - 1][0], 'texture');
     assert.equal(events[captured + 1], 'close');
+});
+
+test('asynchronous reservation waits for disk and cancels before touching a destroyed view', async () => {
+    const { Output, context, events, fileStream } = await load();
+    let acceptCreate;
+    let cancelled = false;
+    const file = gioMethods({ create() {}, delete: () => events.push('delete') });
+    file.create_async = (...args) => {
+        acceptCreate = () => args.at(-1)(null, { value: fileStream });
+    };
+    context.Gio.File.new_for_path = () =>
+        gioMethods({
+            make_directory() {},
+            get_child: () => file,
+        });
+    const saving = new Output().save(
+        snapshot,
+        selection,
+        [],
+        monitor,
+        { folder: '/screenshots' },
+        {
+            isCancelled: () => cancelled,
+            withExportContent() {
+                assert.fail('The destroyed view must not be accessed');
+            },
+        },
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(typeof acceptCreate, 'function');
+    cancelled = true;
+    acceptCreate();
+    assert.equal(await saving, null);
+    assert.ok(events.includes('file-close'));
+    assert.ok(events.includes('delete'));
+});
+
+test('asynchronous directory creation handles missing parents and concurrent creation', async () => {
+    const { Output, context, events, fileStream } = await load();
+    const exists = { matches: (_domain, code) => code === context.Gio.IOErrorEnum.EXISTS };
+    context.Gio.IOErrorEnum.NOT_FOUND = 3;
+    const missing = { matches: (_domain, code) => code === context.Gio.IOErrorEnum.NOT_FOUND };
+    const parent = gioMethods({ make_directory: () => events.push('parent') });
+    let attempts = 0;
+    const file = gioMethods({ create: () => fileStream });
+    context.Gio.File.new_for_path = () =>
+        gioMethods({
+            make_directory() {
+                events.push('child');
+                if (attempts++ === 0) throw missing;
+                throw exists;
+            },
+            get_parent: () => parent,
+            get_child: () => ({ ...file, get_path: () => '/screenshots/image' }),
+        });
+    await new Output().save(snapshot, selection, [], monitor, { folder: '/screenshots' }, operation);
+    assert.deepEqual(events.slice(0, 3), ['child', 'parent', 'child']);
+    assert.ok(events.includes('file-close'));
 });

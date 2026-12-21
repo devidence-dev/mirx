@@ -2,6 +2,7 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
+import { supportsGradient } from '../core/editor.js';
 import { ROW_GROUPS, TOOLS, tooltipText } from './toolbarModel.js';
 
 export const GLASS_BLUR = true;
@@ -167,7 +168,9 @@ export class Toolbar {
             button[tool === editor.tool ? 'add_style_pseudo_class' : 'remove_style_pseudo_class']('checked');
         for (const [color, button] of this._colors)
             button[color === style.color ? 'add_style_pseudo_class' : 'remove_style_pseudo_class']('checked');
-        this._gradientOn = Boolean(editor.style.gradient);
+        this._gradientOn = Boolean(
+            selected && supportsGradient(selected.type) ? selected.gradient : editor.style.gradient,
+        );
         this._gradient[this._gradientOn ? 'add_style_pseudo_class' : 'remove_style_pseudo_class']('checked');
         const primary = this._primaryAction();
         this._copy[primary === 'copy' ? 'add_style_class_name' : 'remove_style_class_name']('mirx-primary');

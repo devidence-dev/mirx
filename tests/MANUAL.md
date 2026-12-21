@@ -206,3 +206,19 @@ Pending validation:
 - `npm run glsl` could not compile the shaders: `/usr/bin/glslangValidator` is unavailable, including outside the sandbox. Shader registration and pairing tests passed; compilation remains pending.
 - The real GNOME Shell 50 / Wayland checks in task 2.3 remain pending: visual appearance, exactly one crosshair, physical scaling, coordinate/magnifier separation, normal cursors and their restoration after session close have not been exercised in a graphical session.
 - The real copied/saved PNG/JPG pixel inspection and output-error recovery checks in task 2.4 remain pending. Automated adapter tests do not replace these checks.
+
+## Repository audit corrections (2026-12-21)
+
+Automated validation passed on Node 26.13.0 with `npm test` (243 tests, zero failures or skips), `npm run lint`, `npm run check` (including strict schema validation), `npm run pack`, and strict OpenSpec validation. A sandboxed run encountered four `EPERM` failures from isolated-PATH subprocess tests; reruns outside the sandbox passed all tests. The generated ZIP was checked against the current runtime JavaScript files and passed its CRC checks. `npm run glsl` could not run because `glslangValidator` is unavailable; the shader source is unchanged.
+
+Independent editor checks reproduced the corrected arrow-wing and eccentric-ellipse hit cases, selection clipping, off-centre resize and shared monitor boundary. A 500-marker Node benchmark measured approximately 0.5 MiB of retained heap compared with approximately 25 MiB before the change, with 500 stored annotation records instead of 250,000; undo and redo restored all 500 creations. A second randomized sequence restored 264 creation, deletion and style changes through undo and redo. These are model measurements, with no on-device GPU performance claim.
+
+Pending checks in a real GNOME Shell 50 / Wayland session:
+
+- [ ] Select across adjacent monitors with different scales; verify hover, guides and magnifier agree at the seam.
+- [ ] Draw and select thick arrow wings and highly eccentric ellipses; verify clipped annotation bodies cannot be selected and each handle preserves its grab offset. Try zero-area drags and Undo/Redo after movement, resizing and style changes.
+- [ ] Toggle gradients on selected annotations, undo and redo, and verify the displayed state and remembered preference after starting a new capture.
+- [ ] Save PNG and JPG to a slow or temporarily unavailable local/mounted folder; verify the Shell remains responsive, Esc cancels while preparation is pending, reserved files are removed when appropriate, and save failures and retries behave correctly. Compare exports to previews at integer and fractional scales.
+- [ ] Start a slow copy, disable and enable the extension, and copy a second screenshot; verify clipboard delivery cannot revert to the older capture.
+
+API signatures for the new asynchronous output calls were checked against the official Gio and GdkPixbuf documentation linked in `openspec/changes/resolve-audit-findings/design.md`. Direct GJS execution was unavailable in this environment.

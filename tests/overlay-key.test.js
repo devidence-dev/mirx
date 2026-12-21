@@ -227,3 +227,12 @@ test('an export that closes the overlay synchronously is not refreshed afterward
     assert.equal(view._key(event()), 'stop');
     assert.equal(calls.at(-1), 'copy');
 });
+
+test('Escape can dismiss a busy overlay while asynchronous file preparation waits', () => {
+    const f = fixture();
+    f.view._busy = true;
+    f.view.onCancel = () => f.calls.push('cancel');
+    const result = f.view._key(f.event(f.Clutter.KEY_Escape));
+    assert.equal(result, f.Clutter.EVENT_STOP);
+    assert.deepEqual(f.calls, ['cancel']);
+});

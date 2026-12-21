@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import { cursorFor } from '../src/ui/cursorModel.js';
-import { contains, physicalRect, snapToGrid } from '../src/core/geometry.js';
+import { rectAt, physicalRect, snapToGrid } from '../src/core/geometry.js';
 
 const source = `${readFileSync(new URL('../src/ui/overlay.js', import.meta.url), 'utf8')
     .replace(/^import [^;]*;\n/gm, '')
@@ -106,7 +106,7 @@ function cursorFixture() {
         Clutter: { CursorType: cursors, PickMode: { REACTIVE: 1 } },
         St: { Button },
         cursorFor,
-        contains,
+        rectAt,
         physicalRect,
         snapToGrid,
         global: { stage: { get_actor_at_pos: () => picked, get_event_actor: () => picked } },

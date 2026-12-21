@@ -4,7 +4,7 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import { contains, handles, physicalRect, snapToGrid } from '../core/geometry.js';
+import { rectAt, handles, physicalRect, snapToGrid } from '../core/geometry.js';
 import { textFont } from '../rendering/annotations.js';
 import { AlignmentGuides } from './alignmentGuides.js';
 import { AnnotationActors } from './annotationActors.js';
@@ -118,9 +118,7 @@ export class Overlay {
             onUndo: () => change(() => editor.undo()),
             onRedo: () => change(() => editor.redo()),
             onExport: (action) => this._export(action),
-            onCancel: () => {
-                if (!this._busy) onCancel();
-            },
+            onCancel,
         });
         this.actor.add_child(this._toolbar.actor);
         this.actor.add_child(this._tooltip.actor);
@@ -179,8 +177,9 @@ export class Overlay {
     }
 
     _press(event) {
+        if (this._isControl(event)) return Clutter.EVENT_PROPAGATE;
         if (this._busy) return Clutter.EVENT_STOP;
-        if (event.get_button() !== Clutter.BUTTON_PRIMARY || this._isControl(event)) return Clutter.EVENT_PROPAGATE;
+        if (event.get_button() !== Clutter.BUTTON_PRIMARY) return Clutter.EVENT_PROPAGATE;
         this._finishText(true);
         this.actor.grab_key_focus();
         this._point = this._pointOf(event);
@@ -228,7 +227,10 @@ export class Overlay {
 
     _key(event) {
         this._tooltip.hideNow();
-        if (this._busy) return Clutter.EVENT_STOP;
+        if (this._busy) {
+            if (event.get_key_symbol() === Clutter.KEY_Escape) this.onCancel();
+            return Clutter.EVENT_STOP;
+        }
         const start = this.perfLog?.() ? GLib.get_monotonic_time() : null;
         const symbol = event.get_key_symbol();
         const ctrl = Boolean(event.get_state() & Clutter.ModifierType.CONTROL_MASK);
@@ -454,10 +456,10 @@ export class Overlay {
             this._placedFor = null;
             this._toolbar.actor.hide();
             this._tooltip.hideNow();
-            const m = this.snapshot.monitors.find((item) => contains(item, this._point)) ?? this.snapshot.monitors[0];
+            const m = rectAt(this.snapshot.monitors, this._point) ?? this.snapshot.monitors[0];
             this._hint.set_position(m.x + 20, m.y + 20);
         }
-        const pointerMonitor = this.snapshot.monitors.find((item) => contains(item, this._point));
+        const pointerMonitor = rectAt(this.snapshot.monitors, this._point);
         // The guides and the magnifier share one point, monitor and visibility condition.
         const aidPoint = this._pointer ?? this._point;
         const aidVisible =

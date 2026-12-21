@@ -5,6 +5,13 @@ export function contains(rect, point) {
     return point.x >= rect.x && point.y >= rect.y && point.x <= rect.x + rect.width && point.y <= rect.y + rect.height;
 }
 
+// Half-open boundaries assign shared monitor edges to exactly one monitor.
+export function rectAt(rectangles, point) {
+    return rectangles.find(
+        (m) => point.x >= m.x && point.y >= m.y && point.x < m.x + m.width && point.y < m.y + m.height,
+    );
+}
+
 // Unlike contains, excludes the rectangle edges.
 export function inside(rect, point) {
     return point.x > rect.x && point.y > rect.y && point.x < rect.x + rect.width && point.y < rect.y + rect.height;
@@ -72,6 +79,21 @@ export function handleAt(rect, point, tolerance = HANDLE_HIT) {
             .sort((a, b) => Math.hypot(a.x - point.x, a.y - point.y) - Math.hypot(b.x - point.x, b.y - point.y))[0]
             ?.id ?? null
     );
+}
+
+// Tail, tip and the two head-stroke ends, in logical stage pixels.
+export function arrowPoints(a) {
+    const width = Math.max(1, a.width || 3);
+    const angle = Math.atan2(a.y2 - a.y1, a.x2 - a.x1);
+    const head = Math.max(12, width * 4);
+    return [
+        [a.x1, a.y1],
+        [a.x2, a.y2],
+        ...[-1, 1].map((sign) => [
+            a.x2 - head * Math.cos(angle + (sign * Math.PI) / 6),
+            a.y2 - head * Math.sin(angle + (sign * Math.PI) / 6),
+        ]),
+    ];
 }
 
 // Numbered marker radius in logical pixels; the minimum keeps one-digit numbers readable.

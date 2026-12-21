@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { supportsGradient } from '../src/core/editor.js';
 import { ROW_GROUPS, TOOLS, tooltipText } from '../src/ui/toolbarModel.js';
 
 class Actor {
@@ -46,6 +47,7 @@ function load(blur = true) {
         .replace('export const GLASS_BLUR = true', `const GLASS_BLUR = ${blur}`)
         .replace('export class Toolbar', 'class Toolbar')}\nthis.Toolbar = Toolbar;`;
     const context = {
+        supportsGradient,
         ROW_GROUPS,
         TOOLS,
         tooltipText,
@@ -235,5 +237,30 @@ test('size controls follow target and show selected width while gradient remains
     toolbar.update(editor);
     assert.equal(toolbar._widthLabel.text, '9 px');
     assert.ok(toolbar._colors.get('#ff0000').pseudo.has('checked'));
+    assert.ok(toolbar._gradient.pseudo.has('checked'));
+});
+
+test('gradient control reflects selected supported annotation after undo, and shared preference otherwise', () => {
+    const { toolbar } = make();
+    const editor = {
+        annotations: [{ id: 1, type: 'rectangle', width: 3, color: '#ff0000', gradient: false }],
+        selectedId: 1,
+        tool: 'select',
+        sizeTarget: 'rectangle',
+        style: { color: '#ff0000', width: 3, gradient: true },
+    };
+    toolbar.update(editor);
+    assert.equal(toolbar._gradient.pseudo.has('checked'), false);
+    editor.annotations[0].gradient = true;
+    toolbar.update(editor);
+    assert.ok(toolbar._gradient.pseudo.has('checked'));
+    editor.annotations[0].gradient = false;
+    toolbar.update(editor);
+    assert.equal(toolbar._gradient.pseudo.has('checked'), false);
+    editor.annotations[0].type = 'highlighter';
+    toolbar.update(editor);
+    assert.ok(toolbar._gradient.pseudo.has('checked'));
+    editor.selectedId = null;
+    toolbar.update(editor);
     assert.ok(toolbar._gradient.pseudo.has('checked'));
 });

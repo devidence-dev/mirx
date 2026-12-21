@@ -535,3 +535,24 @@ test('session reports open and export phase timings through the injected timer',
     await session.export('copy', snapshot, view.editor, () => {});
     assert.deepEqual(phases, ['close-view', 'export-to-close', 'session-export']);
 });
+
+test('new copy supersedes captured copies from a previous extension instance', async () => {
+    const old = fixture();
+    const first = await old.open();
+    select(first);
+    const pending = deferred();
+    old.setOutput(() => pending.promise);
+    const copying = first.onExport('copy');
+    const operation = old.calls[0].args[4];
+    operation.onCaptured();
+    old.session.destroy();
+    assert.equal(operation.isCancelled(), false);
+
+    const replacement = fixture();
+    const second = await replacement.open();
+    select(second);
+    await second.onExport('copy');
+    assert.equal(operation.isCancelled(), true);
+    pending.resolve();
+    await copying;
+});

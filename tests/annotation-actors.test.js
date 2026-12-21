@@ -26,7 +26,7 @@ import {
     GRADIENT_RECOLOR_DECLARATIONS,
 } from '../src/ui/shaders.js';
 import { Editor, markerNumbers } from '../src/core/editor.js';
-import { contains, markerRadius, physicalRect, snapToGrid } from '../src/core/geometry.js';
+import { rectAt, markerRadius, physicalRect, snapToGrid } from '../src/core/geometry.js';
 import { cursorFor } from '../src/ui/cursorModel.js';
 
 class Actor {
@@ -211,6 +211,7 @@ const AnnotationActors = vm.runInNewContext(source, {
     markerDisc,
     markerLabel,
     markerRadius,
+    rectAt,
     markerNumbers,
     contrastColor,
     gradientShades,
@@ -397,7 +398,7 @@ test('rectangle pointer motions update only draft geometry and repaint no legacy
         Clutter: { CursorType: { TEXT: 1, CROSSHAIR: 2, DEFAULT: 3 }, PickMode: { REACTIVE: 1 }, EVENT_STOP: 1 },
         global: { stage: { get_actor_at_pos: () => null, get_event_actor: () => null } },
         cursorFor,
-        contains,
+        rectAt,
         physicalRect,
     });
     const editor = new Editor({ monitors: [{ x: 0, y: 0, width: 500, height: 400, scale: 1 }] });

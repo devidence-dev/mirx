@@ -310,7 +310,7 @@ test('a press strictly inside the selection near a corner draws, while a press j
     assert.equal(e.interaction, 'selection-resize');
     e.pointerMove({ x: 90, y: 90 });
     e.pointerUp({ x: 90, y: 90 });
-    assert.deepEqual(e.selection, { x: 90, y: 90, width: 210, height: 160 });
+    assert.deepEqual(e.selection, { x: 93, y: 93, width: 207, height: 157 });
 });
 
 test('snapToGrid snaps to the nearest physical pixel in logical units', () => {
@@ -831,4 +831,121 @@ test('cursor model matches the press for idle and select', async () => {
     );
     e.setTool('select');
     assert.deepEqual([at(probes.inside), at(probes.annotation), at(probes.handle)], ['move', 'move', 'nwse-resize']);
+});
+
+test('resize gestures preserve the grab offset for selection, rectangles and arrow endpoints', () => {
+    const e = editor();
+    selection(e);
+    const crop = { ...e.selection };
+    drag(e, { x: 15, y: 185 }, { x: 15, y: 185 });
+    assert.deepEqual(e.selection, crop);
+    drag(e, { x: 15, y: 185 }, { x: 25, y: 185 });
+    assert.deepEqual(e.selection, { ...crop, x: 30, width: crop.width - 10 });
+
+    draw(e, 'rectangle');
+    drag(e, { x: 140, y: 80 }, { x: 140, y: 80 });
+    const rectangle = { ...e.annotations[0] };
+    const historyLength = e.history.undoStack.length;
+    drag(e, { x: 84, y: 85 }, { x: 84, y: 85 });
+    assert.deepEqual(e.annotations[0], rectangle);
+    assert.equal(e.history.undoStack.length, historyLength);
+    drag(e, { x: 84, y: 85 }, { x: 94, y: 95 });
+    assert.deepEqual(annotationRect(e.annotations[0]), { x: 90, y: 90, width: 110, height: 70 });
+
+    draw(e, 'arrow', { x: 100, y: 240 }, { x: 200, y: 240 });
+    drag(e, { x: 150, y: 240 }, { x: 150, y: 240 });
+    drag(e, { x: 204, y: 243 }, { x: 214, y: 263 });
+    assert.equal(e.annotations[1].x2, 210);
+    assert.equal(e.annotations[1].y2, 260);
+});
+
+test('annotation body hit testing agrees with arrow wings, eccentric ellipses and selection clipping', () => {
+    const arrow = { type: 'arrow', width: 30, x1: 100, y1: 100, x2: 300, y2: 100 };
+    assert.equal(annotationHit(arrow, { x: 248, y: 130 }), true);
+    const ellipse = { type: 'circle', width: 3, x1: 100, y1: 100, x2: 500, y2: 120 };
+    assert.equal(annotationHit(ellipse, { x: 20, y: 110 }), false);
+    assert.equal(annotationHit(ellipse, { x: 100, y: 110 }), true);
+    assert.equal(annotationHit(ellipse, { x: 300, y: 100 }), true);
+    assert.equal(annotationHit(ellipse, { x: 300, y: 110 }), false);
+    const vertical = { ...ellipse, x2: 120, y2: 500 };
+    assert.equal(annotationHit(vertical, { x: 110, y: 20 }), false);
+    assert.equal(annotationHit(vertical, { x: 110, y: 100 }), true);
+
+    const e = editor();
+    e.selectMonitor({ x: 10, y: 10 });
+    draw(e, 'pixelate', { x: 50, y: 50 }, { x: 160, y: 160 });
+    e.selection = { x: 120, y: 100, width: 200, height: 200 };
+    assert.equal(e.hitTarget({ x: 80, y: 80 }).kind, 'outside');
+    e.pointerDown({ x: 80, y: 80 });
+    assert.equal(e.interaction, null);
+    assert.equal(e.selectedId, null);
+    assert.equal(e.hitTarget({ x: 140, y: 140 }).kind, 'annotation');
+    e.pointerDown({ x: 140, y: 140 });
+    assert.equal(e.interaction, 'annotation-move');
+    e.pointerUp({ x: 140, y: 140 });
+    assert.equal(e.selectedId, e.annotations[0].id);
+});
+
+test('adjacent window edges use the same half-open rule as monitor edges', () => {
+    const e = new Editor({
+        monitors,
+        windows: [
+            { x: 400, y: 50, width: 100, height: 150 },
+            { x: 500, y: 50, width: 100, height: 150 },
+        ],
+    });
+    e.pointerMove({ x: 500, y: 100 });
+    assert.deepEqual(e.hover, { x: 500, y: 50, width: 100, height: 150 });
+    drag(e, { x: 500, y: 100 }, { x: 500, y: 100 });
+    assert.equal(e.monitor, monitors[1]);
+    assert.deepEqual(e.selection, e.windows[1]);
+});
+
+test('zero-area drawing gestures do not consume history, while one-dimensional arrows and Shift circles still work', () => {
+    const e = editor();
+    selection(e);
+    for (const tool of ['rectangle', 'circle', 'highlighter', 'pixelate']) {
+        draw(e, tool, { x: 80, y: 80 }, { x: 200, y: 80 });
+        draw(e, tool, { x: 80, y: 80 }, { x: 80, y: 200 });
+    }
+    assert.equal(e.annotations.length, 0);
+    assert.equal(e.history.undoStack.length, 0);
+    draw(e, 'arrow', { x: 80, y: 100 }, { x: 200, y: 100 });
+    draw(e, 'circle', { x: 80, y: 200 }, { x: 200, y: 200 }, { shift: true });
+    assert.equal(e.annotations.length, 2);
+    // Drag an ellipse handle onto its opposite edge. Preserve a visible shape.
+    drag(e, { x: 140, y: 200 }, { x: 140, y: 200 });
+    drag(e, { x: 80, y: 260 }, { x: 200, y: 260 });
+    assert.ok(annotationRect(e.annotations[1]).width > 0);
+});
+
+test('history retains only changed annotation records and restores order with isolated undo/redo', () => {
+    const e = editor();
+    selection(e);
+    e.setTool('marker');
+    for (let i = 0; i < 500; i++) e.pointerDown({ x: 100 + (i % 200), y: 100 + Math.floor(i / 200) * 30 });
+    const history = e.history.undoStack;
+    assert.equal(
+        history.reduce((count, command) => count + command.before.length + command.after.length, 0),
+        500,
+    );
+    const ids = e.annotations.map((a) => a.id);
+    e.setTool('select');
+    e.selectedId = ids[42];
+    e.deleteSelected();
+    assert.equal(e.annotations.length, 499);
+    assert.equal(e.undo(), true);
+    assert.deepEqual(
+        e.annotations.map((a) => a.id),
+        ids,
+    );
+    assert.equal(e.redo(), true);
+    assert.equal(e.undo(), true);
+    e.selectedId = ids[42];
+    e.setStyle({ color: '#0000ff' });
+    assert.equal(e.redo(), false);
+    assert.equal(e.undo(), true);
+    assert.equal(e.annotations[42].color, '#ff0000');
+    assert.equal(e.redo(), true);
+    assert.equal(e.annotations[42].color, '#0000ff');
 });
