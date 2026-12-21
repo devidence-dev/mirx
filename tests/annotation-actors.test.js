@@ -947,6 +947,7 @@ test('gradient arrow shader uses the axis relative to the bounds origin at resou
         assert.deepEqual(Object.keys(effect.uniforms).sort(), [
             'antialias',
             'arrowColor',
+            'bend',
             'contentOffset',
             'gradEnd',
             'gradFrom',
@@ -960,8 +961,68 @@ test('gradient arrow shader uses the axis relative to the bounds origin at resou
             'wingA',
             'wingB',
         ]);
+        assertNear(effect.uniforms.bend, [0]);
         assertNear(effect.uniforms.gradStart, [(30 - bounds.x) * scale, (40 - bounds.y) * scale]);
         assertNear(effect.uniforms.gradEnd, [(90 - bounds.x) * scale, (80 - bounds.y) * scale]);
         assertNear(effect.uniforms.gradient, [1]);
     }
+});
+
+test('curved arrows update bounds, bend uniforms, gradient axis and shadow in place across edits and history', () => {
+    const renderer = create({ scale: 4 / 3, content });
+    const sibling = item(2, 'rectangle');
+    const straight = { ...item(1, 'arrow'), gradient: true };
+    const bentPos = { ...straight, bend: 35 };
+    const bentNeg = { ...straight, bend: -42 };
+    renderer.update([straight, sibling], selection);
+    const arrowEntry = renderer._entries.get(1);
+    const siblingActor = renderer._entries.get(2).actor;
+    const siblingWrites = siblingActor.writes;
+    const straightBounds = arrowBounds(straight);
+
+    // Bend positive: same actor, effect and shadow; expanded bounds and updated uniforms.
+    renderer.update([bentPos, sibling], selection);
+    assert.equal(renderer._entries.get(1).actor, arrowEntry.actor);
+    assert.equal(renderer._entries.get(1).effect, arrowEntry.effect);
+    assert.equal(renderer._entries.get(1).dropShadow, arrowEntry.dropShadow);
+    assert.equal(siblingActor.writes, siblingWrites);
+    const posBounds = arrowBounds(bentPos);
+    assert.ok(posBounds.height > straightBounds.height || posBounds.width > straightBounds.width);
+    assert.deepEqual(plain(arrowEntry.actor.position), [posBounds.x, posBounds.y]);
+    assert.deepEqual(plain(arrowEntry.actor.size), [posBounds.width, posBounds.height]);
+    assert.deepEqual(arrowEntry.dropShadow.updates.at(-1).rect, posBounds);
+    arrowEntry.actor.resourceScale = 2;
+    arrowEntry.effect.vfunc_paint_target({}, {});
+    assertNear(arrowEntry.effect.uniforms.bend, [35 * 2]);
+    assertNear(arrowEntry.effect.uniforms.gradStart, [
+        (straight.x1 - posBounds.x) * 2,
+        (straight.y1 - posBounds.y) * 2,
+    ]);
+    assertNear(arrowEntry.effect.uniforms.gradEnd, [(straight.x2 - posBounds.x) * 2, (straight.y2 - posBounds.y) * 2]);
+    assertNear(arrowEntry.effect.uniforms.antialias, [1.5]);
+
+    // Bend negative and undo/redo snapshots keep the same actor and leave sibling untouched.
+    renderer.update([bentNeg, sibling], selection);
+    renderer.update([{ ...straight }, sibling], selection);
+    renderer.update([{ ...bentNeg }, sibling], selection);
+    assert.equal(renderer._entries.get(1).actor, arrowEntry.actor);
+    assert.equal(siblingActor.writes, siblingWrites);
+    arrowEntry.effect.vfunc_paint_target({}, {});
+    assertNear(arrowEntry.effect.uniforms.bend, [-42 * 2]);
+
+    // Clipping to a tighter selection updates only the layer clip without recreating or moving the arrow.
+    const arrowWrites = arrowEntry.actor.writes;
+    const tightSelection = { x: 40, y: 40, width: 40, height: 30 };
+    renderer.update([{ ...bentNeg }, sibling], tightSelection);
+    assert.deepEqual(plain(renderer.actor.clip), [40, 40, 40, 30]);
+    assert.equal(renderer._entries.get(1).actor, arrowEntry.actor);
+    assert.equal(arrowEntry.actor.writes, arrowWrites);
+});
+
+test('arrow shader declares bend, retains straight fast path and avoids post-1.10 GLSL built-ins', () => {
+    const declared = shaders.ARROW_DECLARATIONS.match(/^uniform float bend;$/gm) ?? [];
+    assert.equal(declared.length, 1);
+    assert.match(shaders.ARROW_DECLARATIONS, /abs\(curveBend\) <= 0\.0001/);
+    assert.match(shaders.ARROW_CODE, /arrowShaftDistance\(p, tail, tip, bend\)/);
+    assert.doesNotMatch(`${shaders.ARROW_DECLARATIONS}\n${shaders.ARROW_CODE}`, /\b(round|cbrt|hypot)\s*\(/);
 });

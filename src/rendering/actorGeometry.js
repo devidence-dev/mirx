@@ -1,4 +1,4 @@
-import { arrowPoints, markerRadius } from '../core/geometry.js';
+import { arrowCurveBounds, arrowGeometry, arrowPoints, markerRadius } from '../core/geometry.js';
 
 /** Geometry is in logical stage pixels. */
 export function rectangleGeometry(a) {
@@ -14,16 +14,12 @@ export function rectangleGeometry(a) {
 // Box around the round-capped strokes: half the stroke plus one logical pixel for the antialiasing fringe.
 export function arrowBounds(a) {
     const width = Math.max(1, a.width || 3);
-    const points = arrowPoints(a);
-    const xs = points.map(([x]) => x),
-        ys = points.map(([, y]) => y);
+    const { x, y, width: w, height: h } = arrowCurveBounds(a);
     const pad = width / 2 + 1;
-    const x = Math.min(...xs) - pad,
-        y = Math.min(...ys) - pad;
-    return { x, y, width: Math.max(...xs) + pad - x, height: Math.max(...ys) + pad - y };
+    return { x: x - pad, y: y - pad, width: w + pad * 2, height: h + pad * 2 };
 }
 
-// Shader segments in resource pixels relative to the arrowBounds origin.
+// Shader segments and signed bend in resource pixels relative to the arrowBounds origin.
 export function arrowUniforms(a, resourceScale, physicalScale) {
     const { x, y } = arrowBounds(a);
     const [tail, tip, wingA, wingB] = arrowPoints(a).map(([px, py]) => [
@@ -35,6 +31,7 @@ export function arrowUniforms(a, resourceScale, physicalScale) {
         tip,
         wingA,
         wingB,
+        bend: [arrowGeometry(a).bend * resourceScale],
         stroke: [Math.max(1, a.width || 3) * resourceScale],
         antialias: [resourceScale / physicalScale],
     };

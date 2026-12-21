@@ -296,3 +296,46 @@ test('moving a pixelation refreshes actors without preparing pixels', () => {
     view._motion({ x: 30, y: 30 });
     assert.deepEqual(positions, [20, 30]);
 });
+
+test('export keeps clipped curved flat and gradient arrows visible while hiding bend handles and hints', () => {
+    const view = Object.create(Overlay.prototype);
+    const flatCurve = actor();
+    const gradientCurve = actor();
+    const curveShadow = actor();
+    const bendHandle = actor();
+    const bendHint = actor();
+    const decorations = Object.assign(actor(), { children: [bendHandle, bendHint] });
+    Object.assign(view, {
+        _shades: [actor()],
+        _annotationDecorations: { actor: decorations },
+        _draft: { actor: actor() },
+        _guides: { actor: actor() },
+        _frameRing: actor(),
+        _frame: actor(),
+        _handles: [actor()],
+        _dimensions: actor(),
+        _hint: actor(),
+        _error: actor(),
+        _toolbar: { actor: actor() },
+        _tooltip: { actor: actor(), hideNow() {} },
+        _magnifier: { actor: actor() },
+        _annotations: {
+            actor: Object.assign(actor(), {
+                clip: [20, 30, 150, 100],
+                children: [curveShadow, flatCurve, gradientCurve],
+            }),
+            prepareExport() {},
+        },
+    });
+    view.withExportContent(() => {
+        assert.equal(view._annotationDecorations.actor.visible, false);
+        assert.equal(view._annotations.actor.visible, true);
+        assert.deepEqual(view._annotations.actor.clip, [20, 30, 150, 100]);
+        assert.equal(curveShadow.visible, true);
+        assert.equal(flatCurve.visible, true);
+        assert.equal(gradientCurve.visible, true);
+    });
+    assert.equal(view._annotationDecorations.actor.visible, true);
+    assert.equal(flatCurve.visible, true);
+    assert.equal(gradientCurve.visible, true);
+});

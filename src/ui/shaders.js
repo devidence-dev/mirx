@@ -77,6 +77,7 @@ uniform vec2 tail;
 uniform vec2 tip;
 uniform vec2 wingA;
 uniform vec2 wingB;
+uniform float bend;
 uniform float stroke;
 uniform float antialias;
 uniform vec3 arrowColor;
@@ -85,12 +86,75 @@ float segmentDistance(vec2 p, vec2 a, vec2 b) {
     vec2 ab = b - a;
     float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 0.000001), 0.0, 1.0);
     return length(p - a - ab * t);
+}
+
+float shaftDist2(float rawS, float u, float v, float k) {
+    float s = clamp(rawS, -1.0, 1.0);
+    float du = s - u;
+    float dv = k * (1.0 - s * s) - v;
+    return du * du + dv * dv;
+}
+
+// Analytic distance from p to the midpoint-constrained quadratic shaft Q(s) = (s, k * (1 - s^2))
+// in chord-local normalized coordinates, matching arrowShaftDistance in src/core/geometry.js.
+float arrowShaftDistance(vec2 p, vec2 a, vec2 b, float curveBend) {
+    vec2 chord = b - a;
+    float len = length(chord);
+    if (len <= 0.000001 || abs(curveBend) <= 0.0001) return segmentDistance(p, a, b);
+    vec2 tangent = chord / len;
+    vec2 normal = vec2(-tangent.y, tangent.x);
+    vec2 chordMid = (a + b) * 0.5;
+    float h = len * 0.5;
+    vec2 r = p - chordMid;
+    float u = dot(r, tangent) / h;
+    float v = dot(r, normal) / h;
+    float k = curveBend / h;
+    float inv2k2 = 0.5 / (k * k);
+    float pc = inv2k2 + v / k - 1.0;
+    float qc = -u * inv2k2;
+    float best2 = min(shaftDist2(-1.0, u, v, k), shaftDist2(1.0, u, v, k));
+    if (pc >= 0.0) {
+        float root;
+        if (pc == 0.0) {
+            root = qc == 0.0 ? 0.0 : -sign(qc) * pow(abs(qc), 1.0 / 3.0);
+        } else {
+            float p3 = pc / 3.0;
+            float scale = sqrt(p3);
+            float c = abs(qc) / (2.0 * scale * p3);
+            float hyp = c >= 1.0 ? c * sqrt(1.0 + 1.0 / (c * c)) : sqrt(c * c + 1.0);
+            float w = pow(c + hyp, 1.0 / 3.0);
+            if (c >= 1.0) {
+                root = -sign(qc) * scale * (w - 1.0 / w);
+            } else {
+                root = -qc / (p3 * (w * w + 1.0 + 1.0 / (w * w)));
+            }
+        }
+        best2 = min(best2, shaftDist2(root, u, v, k));
+    } else {
+        float m = sqrt(-pc / 3.0);
+        float cosArg = -qc / (2.0 * m * m * m);
+        if (abs(cosArg) <= 1.0) {
+            float theta = acos(clamp(cosArg, -1.0, 1.0)) / 3.0;
+            float stepAngle = 2.094395102;
+            best2 = min(best2, shaftDist2(2.0 * m * cos(theta), u, v, k));
+            best2 = min(best2, shaftDist2(2.0 * m * cos(theta + stepAngle), u, v, k));
+            best2 = min(best2, shaftDist2(2.0 * m * cos(theta + 2.0 * stepAngle), u, v, k));
+        } else {
+            float c = abs(cosArg);
+            float w = pow(c + c * sqrt(max(0.0, 1.0 - 1.0 / (c * c))), 1.0 / 3.0);
+            float root = -sign(qc) * m * (w + 1.0 / w);
+            best2 = min(best2, shaftDist2(root, u, v, k));
+        }
+    }
+    return sqrt(best2) * h;
 }`;
 
 export const ARROW_CODE = `
 vec2 p = cogl_tex_coord_in[0].xy * textureSize - contentOffset;
-// Union of three round-capped strokes, so the joins at the tip never double up.
-float d = min(segmentDistance(p, tail, tip), min(segmentDistance(p, tip, wingA), segmentDistance(p, tip, wingB)));
+// Union of the shaft (straight or quadratic curve) and two round-capped head strokes,
+// so the joins at the tip never double up.
+float d = min(arrowShaftDistance(p, tail, tip, bend),
+              min(segmentDistance(p, tip, wingA), segmentDistance(p, tip, wingB)));
 // One physical pixel of coverage across the stroke edge: rotated St widgets have no edge antialiasing.
 float alpha = 1.0 - smoothstep(stroke * 0.5 - antialias * 0.5, stroke * 0.5 + antialias * 0.5, d);
 // Cogl blends premultiplied colour, so the RGB must be scaled by the alpha too.

@@ -573,3 +573,55 @@ test('asynchronous directory creation handles missing parents and concurrent cre
     assert.deepEqual(events.slice(0, 3), ['child', 'parent', 'child']);
     assert.ok(events.includes('file-close'));
 });
+
+test('curved flat and gradient arrows use the same GPU export path for copy, PNG and JPG', async () => {
+    const curvedAnnotations = [
+        { id: 1, type: 'arrow', x1: 30, y1: 60, x2: 180, y2: 60, width: 6, color: '#ff0000', bend: 90 },
+        {
+            id: 2,
+            type: 'arrow',
+            x1: 40,
+            y1: 90,
+            x2: 210,
+            y2: 120,
+            width: 14,
+            color: '#0088ff',
+            bend: -120,
+            gradient: true,
+        },
+    ];
+    for (const action of ['copy', 'PNG', 'JPG']) {
+        const { Output, events, bytes } = await load();
+        const output = new Output({ notify: () => events.push('notify') });
+        const op = {
+            onComplete: () => events.push('complete'),
+            withExportContent(callback) {
+                events.push('hide-decorations');
+                try {
+                    return callback();
+                } finally {
+                    events.push('restore-decorations');
+                }
+            },
+        };
+        if (action === 'copy') await output.copy(snapshot, selection, curvedAnnotations, monitor, op);
+        else
+            await output.save(
+                snapshot,
+                selection,
+                curvedAnnotations,
+                monitor,
+                { folder: '/screenshots', format: action },
+                op,
+            );
+        assert.equal(events[action === 'copy' ? 0 : 3], 'hide-decorations');
+        const paintCall = events.find((e) => Array.isArray(e) && Array.isArray(e[0]) && e[0].length === 4);
+        assert.deepEqual(Array.from(paintCall[0]), [18, 30, 603, 402]);
+        assert.deepEqual(Array.from(paintCall.slice(1)), [4 / 3, null, 7]);
+        const compositeCall = events.find((e) => Array.isArray(e) && e[0] === 'texture');
+        assert.deepEqual(compositeCall.slice(0, 5), ['texture', 3, 0, 800, 533]);
+        assert.ok(events.includes('restore-decorations'));
+        assert.ok(events.includes('complete'));
+        if (action === 'copy') assert.equal(events.find((e) => e[0] === 'clipboard')[3], bytes);
+    }
+});

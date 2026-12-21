@@ -74,6 +74,7 @@ export class Overlay {
             width,
             height,
             createActor: (options) => new St.Widget(options),
+            createLabel: (options) => new St.Label(options),
         });
         this.actor.add_child(this._annotationDecorations.actor);
         this._guides = new AlignmentGuides(snapshot);

@@ -15,13 +15,20 @@ test('cursor follows gestures, controls, handles and canvas regions', () => {
         sw: 'nesw-resize',
         start: 'move',
         end: 'move',
+        bend: 'move',
     })) {
         assert.equal(cursor({ target: { kind: 'selection-handle', handle } }), expected);
+        assert.equal(cursor({ target: { kind: 'annotation-handle', handle } }), expected);
         assert.equal(
             cursor({ interaction: 'annotation-resize', interactionHandle: handle, control: 'button' }),
             expected,
         );
     }
+    assert.equal(
+        cursor({ target: { kind: 'outside' }, interaction: 'annotation-resize', interactionHandle: 'bend' }),
+        'move',
+    );
+    assert.equal(cursor({ target: { kind: 'annotation-handle', handle: 'bend' }, tool: 'select' }), 'move');
     // Select and move: moving cursors over annotations and the selection interior.
     for (const kind of ['annotation', 'selection']) assert.equal(cursor({ target: { kind }, tool: 'select' }), 'move');
     // Idle: the interior is inert, so the cursor is the plain arrow; handles still show resize cursors.

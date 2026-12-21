@@ -2,7 +2,9 @@ import {
     contains,
     rectAt,
     handles,
-    arrowPoints,
+    arrowBend,
+    arrowGeometry,
+    arrowHit,
     inside,
     intersect,
     fromPoints,
@@ -19,6 +21,7 @@ const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const startOf = (annotation) => ({ x: annotation.x1, y: annotation.y1 });
 const endOf = (annotation) => ({ x: annotation.x2, y: annotation.y2 });
 const DRAG_THRESHOLD = 5;
+export const ARROW_BEND_SNAP = 4;
 export const DRAWING_TOOLS = ['arrow', 'rectangle', 'circle', 'marker', 'highlighter', 'pixelate', 'text'];
 const validWidth = (value) => Number.isInteger(value) && value >= 1 && value <= 30;
 
@@ -55,14 +58,6 @@ export function markerNumbers(annotations) {
     return numbers;
 }
 
-function lineDistance(point, a, b) {
-    const dx = b.x - a.x,
-        dy = b.y - a.y;
-    const length = dx * dx + dy * dy;
-    const t = length ? Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / length)) : 0;
-    return Math.hypot(point.x - a.x - t * dx, point.y - a.y - t * dy);
-}
-
 // Closest point on an ellipse, using the same monotone root as the ellipse shader.
 function ellipseDistance(x, y, rx, ry) {
     x = Math.abs(x);
@@ -94,8 +89,9 @@ function ellipseDistance(x, y, rx, ry) {
 }
 
 function hasVisibleGeometry(annotation) {
+    if (annotation.type === 'arrow') return annotation.x1 !== annotation.x2 || annotation.y1 !== annotation.y2;
     const { width, height } = annotationRect(annotation);
-    return annotation.type === 'arrow' ? width > 0 || height > 0 : width > 0 && height > 0;
+    return width > 0 && height > 0;
 }
 
 function draggedHandle(rect, handle, start, point) {
@@ -107,10 +103,8 @@ export function annotationHit(annotation, point) {
     const rect = annotationRect(annotation);
     const tolerance = Math.max(5, annotation.width / 2 + 2);
     switch (annotation.type) {
-        case 'arrow': {
-            const [tail, tip, wingA, wingB] = arrowPoints(annotation).map(([x, y]) => ({ x, y }));
-            return [tail, wingA, wingB].some((end) => lineDistance(point, end, tip) <= tolerance);
-        }
+        case 'arrow':
+            return arrowHit(annotation, point, tolerance);
         case 'pixelate':
         case 'highlighter':
         case 'text':
@@ -375,8 +369,23 @@ export class Editor {
 
     _selectedHandleAt(selected, point) {
         if (selected.type !== 'arrow') return handleAt(annotationRect(selected), point);
-        if (distance(point, startOf(selected)) <= HANDLE_HIT) return 'start';
-        return distance(point, endOf(selected)) <= HANDLE_HIT ? 'end' : null;
+        const { midpoint } = arrowGeometry(selected);
+        // Endpoint precedence for exact distance ties.
+        const candidates = [
+            ['start', startOf(selected)],
+            ['end', endOf(selected)],
+            ['bend', midpoint],
+        ];
+        let best = null;
+        let bestDistance = Infinity;
+        for (const [id, center] of candidates) {
+            const d = distance(point, center);
+            if (d <= HANDLE_HIT && d < bestDistance) {
+                best = id;
+                bestDistance = d;
+            }
+        }
+        return best;
     }
 
     // The Select and move tool consumes the same target as cursor feedback.
@@ -462,6 +471,8 @@ export class Editor {
             annotation.x2 = gesture.original.x2 + dx;
             annotation.y1 = gesture.original.y1 + dy;
             annotation.y2 = gesture.original.y2 + dy;
+        } else if (gesture.handle === 'bend') {
+            this._bendAnnotation(annotation, gesture, point);
         } else if (['start', 'end'].includes(gesture.handle)) {
             const end = gesture.handle === 'start' ? 1 : 2;
             const other = end === 1 ? 2 : 1;
@@ -473,6 +484,15 @@ export class Editor {
         } else {
             this._resizeAnnotation(annotation, gesture, point);
         }
+    }
+
+    _bendAnnotation(annotation, gesture, point) {
+        const dx = point.x - gesture.start.x;
+        const dy = point.y - gesture.start.y;
+        const { normal } = arrowGeometry(gesture.original);
+        const rawBend = arrowBend(gesture.original) + dx * normal.x + dy * normal.y;
+        if (Math.abs(rawBend) <= ARROW_BEND_SNAP) delete annotation.bend;
+        else annotation.bend = rawBend;
     }
 
     _resizeAnnotation(annotation, gesture, point) {

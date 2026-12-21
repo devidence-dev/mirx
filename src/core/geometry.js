@@ -81,19 +81,133 @@ export function handleAt(rect, point, tolerance = HANDLE_HIT) {
     );
 }
 
-// Tail, tip and the two head-stroke ends, in logical stage pixels.
+const STRAIGHT_BEND_EPS = 1e-4;
+
+export function arrowBend(a) {
+    return Number.isFinite(a?.bend) ? a.bend : 0;
+}
+
+// Midpoint-constrained quadratic Bézier geometry in logical stage pixels.
+// Control point C = M + 2 * bend * N places the curve midpoint (t = 0.5) at M + bend * N.
+export function arrowGeometry(a) {
+    const start = { x: a.x1, y: a.y1 };
+    const end = { x: a.x2, y: a.y2 };
+    const dx = a.x2 - a.x1;
+    const dy = a.y2 - a.y1;
+    const length = Math.hypot(dx, dy);
+    const tangent = length ? { x: dx / length, y: dy / length } : { x: 1, y: 0 };
+    const normal = { x: -tangent.y, y: tangent.x };
+    const chordMid = { x: (a.x1 + a.x2) / 2, y: (a.y1 + a.y2) / 2 };
+    const bend = length ? arrowBend(a) : 0;
+    const control = { x: chordMid.x + 2 * bend * normal.x, y: chordMid.y + 2 * bend * normal.y };
+    const midpoint = { x: chordMid.x + bend * normal.x, y: chordMid.y + bend * normal.y };
+    const tipAngle = length ? Math.atan2(end.y - control.y, end.x - control.x) : 0;
+    return { start, end, chordMid, length, tangent, normal, bend, control, midpoint, tipAngle };
+}
+
+// Tail, tip and the two tangent-aligned head-stroke ends, in logical stage pixels.
 export function arrowPoints(a) {
     const width = Math.max(1, a.width || 3);
-    const angle = Math.atan2(a.y2 - a.y1, a.x2 - a.x1);
+    const { tipAngle } = arrowGeometry(a);
     const head = Math.max(12, width * 4);
     return [
         [a.x1, a.y1],
         [a.x2, a.y2],
         ...[-1, 1].map((sign) => [
-            a.x2 - head * Math.cos(angle + (sign * Math.PI) / 6),
-            a.y2 - head * Math.sin(angle + (sign * Math.PI) / 6),
+            a.x2 - head * Math.cos(tipAngle + (sign * Math.PI) / 6),
+            a.y2 - head * Math.sin(tipAngle + (sign * Math.PI) / 6),
         ]),
     ];
+}
+
+function quadraticCoord(p0, p1, p2, t) {
+    const u = 1 - t;
+    return u * u * p0 + 2 * u * t * p1 + t * t * p2;
+}
+
+function axisExtrema(p0, p1, p2) {
+    const denom = p0 - 2 * p1 + p2;
+    if (Math.abs(denom) <= 1e-12) return [p0, p2];
+    const t = (p0 - p1) / denom;
+    return t > 0 && t < 1 ? [p0, p2, quadraticCoord(p0, p1, p2, t)] : [p0, p2];
+}
+
+// Tight unpadded bounding box covering the quadratic shaft (including axis extrema) and both head wings.
+export function arrowCurveBounds(a) {
+    const { start, end, control } = arrowGeometry(a);
+    const [, , wingA, wingB] = arrowPoints(a);
+    const xs = [...axisExtrema(start.x, control.x, end.x), wingA[0], wingB[0]];
+    const ys = [...axisExtrema(start.y, control.y, end.y), wingA[1], wingB[1]];
+    const x = Math.min(...xs);
+    const y = Math.min(...ys);
+    return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+}
+
+function segmentDistance(point, a, b) {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 ? clamp(((point.x - a.x) * dx + (point.y - a.y) * dy) / len2, 0, 1) : 0;
+    return Math.hypot(point.x - a.x - t * dx, point.y - a.y - t * dy);
+}
+
+// Real roots of the depressed cubic s^3 + p*s + q = 0.
+function solveDepressedCubic(p, q) {
+    if (p >= 0) {
+        if (p === 0) return [q === 0 ? 0 : -Math.sign(q) * Math.cbrt(Math.abs(q))];
+        const p3 = p / 3;
+        const scale = Math.sqrt(p3);
+        const c = Math.abs(q) / (2 * scale * p3);
+        const w = Math.cbrt(c + Math.hypot(c, 1));
+        if (c >= 1) return [-Math.sign(q) * scale * (w - 1 / w)];
+        return [-q / (p3 * (w * w + 1 + 1 / (w * w)))];
+    }
+    const m = Math.sqrt(-p / 3);
+    const cosArg = -q / (2 * m * m * m);
+    if (Math.abs(cosArg) <= 1) {
+        const theta = Math.acos(clamp(cosArg, -1, 1)) / 3;
+        const step = (2 * Math.PI) / 3;
+        return [2 * m * Math.cos(theta), 2 * m * Math.cos(theta + step), 2 * m * Math.cos(theta + 2 * step)];
+    }
+    const c = Math.abs(cosArg);
+    const w = Math.cbrt(c + c * Math.sqrt(1 - 1 / (c * c)));
+    return [-Math.sign(q) * m * (w + 1 / w)];
+}
+
+// Analytic distance from point to the arrow shaft in chord-local normalized coordinates.
+// Curve is Q(s) = (s, k * (1 - s^2)) for s in [-1, 1], k = bend / (length / 2).
+export function arrowShaftDistance(a, point) {
+    const { start, end, chordMid, length, tangent, normal, bend } = arrowGeometry(a);
+    if (!length || Math.abs(bend) <= STRAIGHT_BEND_EPS) return segmentDistance(point, start, end);
+    const h = length / 2;
+    const rx = point.x - chordMid.x;
+    const ry = point.y - chordMid.y;
+    const u = (rx * tangent.x + ry * tangent.y) / h;
+    const v = (rx * normal.x + ry * normal.y) / h;
+    const k = bend / h;
+    const inv2k2 = 0.5 / (k * k);
+    const p = inv2k2 + v / k - 1;
+    const q = -u * inv2k2;
+    let best2 = Infinity;
+    for (const root of [-1, 1, ...solveDepressedCubic(p, q)]) {
+        const s = clamp(root, -1, 1);
+        const du = s - u;
+        const dv = k * (1 - s * s) - v;
+        const d2 = du * du + dv * dv;
+        if (d2 < best2) best2 = d2;
+    }
+    return Math.sqrt(best2) * h;
+}
+
+export function arrowHit(a, point, tolerance = Math.max(5, (a.width || 3) / 2 + 2)) {
+    const [, tip, wingA, wingB] = arrowPoints(a);
+    const tipPoint = { x: tip[0], y: tip[1] };
+    if (
+        segmentDistance(point, { x: wingA[0], y: wingA[1] }, tipPoint) <= tolerance ||
+        segmentDistance(point, { x: wingB[0], y: wingB[1] }, tipPoint) <= tolerance
+    )
+        return true;
+    return arrowShaftDistance(a, point) <= tolerance;
 }
 
 // Numbered marker radius in logical pixels; the minimum keeps one-digit numbers readable.

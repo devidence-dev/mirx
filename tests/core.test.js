@@ -10,12 +10,25 @@ import {
     resizeRect,
     handles,
     handleAt,
+    arrowBend,
+    arrowCurveBounds,
+    arrowGeometry,
+    arrowHit,
+    arrowPoints,
+    arrowShaftDistance,
     physicalRect,
     alignedPaintRect,
     markerRadius,
     snapToGrid,
 } from '../src/core/geometry.js';
-import { Editor, annotationHit, annotationRect, markerNumbers, supportsGradient } from '../src/core/editor.js';
+import {
+    ARROW_BEND_SNAP,
+    Editor,
+    annotationHit,
+    annotationRect,
+    markerNumbers,
+    supportsGradient,
+} from '../src/core/editor.js';
 
 test('selection handles remain available while an annotation tool is active', () => {
     const e = new Editor({ monitors: [{ x: 0, y: 0, width: 800, height: 600 }] });
@@ -948,4 +961,321 @@ test('history retains only changed annotation records and restores order with is
     assert.equal(e.annotations[42].color, '#ff0000');
     assert.equal(e.redo(), true);
     assert.equal(e.annotations[42].color, '#0000ff');
+});
+
+function sampleQuadratic(start, control, end, t) {
+    const u = 1 - t;
+    return {
+        x: u * u * start.x + 2 * u * t * control.x + t * t * end.x,
+        y: u * u * start.y + 2 * u * t * control.y + t * t * end.y,
+    };
+}
+
+function numericShaftDistance(arrow, point, steps = 4000) {
+    const { start, control, end } = arrowGeometry(arrow);
+    let best = Infinity;
+    for (let i = 0; i <= steps; i++) {
+        const p = sampleQuadratic(start, control, end, i / steps);
+        const d = Math.hypot(point.x - p.x, point.y - p.y);
+        if (d < best) best = d;
+    }
+    return best;
+}
+
+test('arrow geometry handles straight compatibility, both bend directions, reversed and vertical arrows', () => {
+    const straight = { type: 'arrow', x1: 10, y1: 20, x2: 110, y2: 20, width: 3 };
+    assert.equal(arrowBend(straight), 0);
+    assert.equal(arrowBend({ ...straight, bend: 0 }), 0);
+    assert.equal(arrowBend({ ...straight, bend: undefined }), 0);
+    assert.equal(arrowBend({ ...straight, bend: Number.NaN }), 0);
+
+    const g0 = arrowGeometry(straight);
+    assert.deepEqual(g0.midpoint, { x: 60, y: 20 });
+    assert.deepEqual(g0.control, { x: 60, y: 20 });
+    assert.equal(g0.tipAngle, 0);
+
+    const cases = [
+        { x1: 0, y1: 0, x2: 100, y2: 0, bend: 40, mid: [50, 40], ctrl: [50, 80] },
+        { x1: 0, y1: 0, x2: 100, y2: 0, bend: -40, mid: [50, -40], ctrl: [50, -80] },
+        { x1: 100, y1: 0, x2: 0, y2: 0, bend: 40, mid: [50, -40], ctrl: [50, -80] },
+        { x1: 0, y1: 0, x2: 0, y2: 100, bend: 30, mid: [-30, 50], ctrl: [-60, 50] },
+        { x1: 0, y1: 100, x2: 0, y2: 0, bend: 30, mid: [30, 50], ctrl: [60, 50] },
+    ];
+    for (const c of cases) {
+        const arrow = { type: 'arrow', width: 4, ...c };
+        const g = arrowGeometry(arrow);
+        assert.ok(Math.abs(g.midpoint.x - c.mid[0]) < 1e-9);
+        assert.ok(Math.abs(g.midpoint.y - c.mid[1]) < 1e-9);
+        assert.ok(Math.abs(g.control.x - c.ctrl[0]) < 1e-9);
+        assert.ok(Math.abs(g.control.y - c.ctrl[1]) < 1e-9);
+        const expectedAngle = Math.atan2(c.y2 - c.ctrl[1], c.x2 - c.ctrl[0]);
+        assert.ok(Math.abs(g.tipAngle - expectedAngle) < 1e-9);
+        const [tail, tip, wingA, wingB] = arrowPoints(arrow);
+        assert.deepEqual(tail, [c.x1, c.y1]);
+        assert.deepEqual(tip, [c.x2, c.y2]);
+        const head = Math.max(12, arrow.width * 4);
+        for (const [wing, sign] of [
+            [wingA, -1],
+            [wingB, 1],
+        ]) {
+            assert.ok(Math.abs(wing[0] - (c.x2 - head * Math.cos(expectedAngle + (sign * Math.PI) / 6))) < 1e-9);
+            assert.ok(Math.abs(wing[1] - (c.y2 - head * Math.sin(expectedAngle + (sign * Math.PI) / 6))) < 1e-9);
+        }
+    }
+
+    const zero = arrowGeometry({ type: 'arrow', x1: 25, y1: 35, x2: 25, y2: 35, bend: 50, width: 3 });
+    assert.equal(zero.length, 0);
+    assert.equal(zero.bend, 0);
+    assert.deepEqual(zero.midpoint, { x: 25, y: 35 });
+    assert.equal(arrowShaftDistance({ x1: 25, y1: 35, x2: 25, y2: 35, bend: 50 }, { x: 28, y: 39 }), 5);
+});
+
+test('arrowCurveBounds tightly encloses quadratic axis extrema and tangent-aligned wings', () => {
+    const arrows = [
+        { type: 'arrow', x1: 0, y1: 0, x2: 100, y2: 0, bend: 0, width: 3 },
+        { type: 'arrow', x1: 0, y1: 0, x2: 100, y2: 0, bend: 50, width: 3 },
+        { type: 'arrow', x1: 0, y1: 0, x2: 100, y2: 0, bend: -50, width: 3 },
+        { type: 'arrow', x1: 100, y1: 0, x2: 0, y2: 0, bend: 80, width: 10 },
+        { type: 'arrow', x1: 0, y1: 0, x2: 100, y2: 100, bend: 120, width: 6 },
+        { type: 'arrow', x1: 100, y1: 100, x2: 0, y2: 0, bend: -120, width: 6 },
+        { type: 'arrow', x1: 50, y1: 20, x2: 50, y2: 50, bend: 90, width: 20 },
+    ];
+    for (const arrow of arrows) {
+        const bounds = arrowCurveBounds(arrow);
+        const { start, control, end } = arrowGeometry(arrow);
+        const [, , wingA, wingB] = arrowPoints(arrow);
+        let minX = Math.min(wingA[0], wingB[0]);
+        let maxX = Math.max(wingA[0], wingB[0]);
+        let minY = Math.min(wingA[1], wingB[1]);
+        let maxY = Math.max(wingA[1], wingB[1]);
+        for (let i = 0; i <= 2000; i++) {
+            const p = sampleQuadratic(start, control, end, i / 2000);
+            assert.ok(p.x >= bounds.x - 1e-9 && p.x <= bounds.x + bounds.width + 1e-9);
+            assert.ok(p.y >= bounds.y - 1e-9 && p.y <= bounds.y + bounds.height + 1e-9);
+            minX = Math.min(minX, p.x);
+            maxX = Math.max(maxX, p.x);
+            minY = Math.min(minY, p.y);
+            maxY = Math.max(maxY, p.y);
+        }
+        for (const w of [wingA, wingB]) {
+            assert.ok(w[0] >= bounds.x - 1e-9 && w[0] <= bounds.x + bounds.width + 1e-9);
+            assert.ok(w[1] >= bounds.y - 1e-9 && w[1] <= bounds.y + bounds.height + 1e-9);
+        }
+        // Tightness check against dense sampling.
+        assert.ok(Math.abs(bounds.x - minX) < 1e-2);
+        assert.ok(Math.abs(bounds.y - minY) < 1e-2);
+        assert.ok(Math.abs(bounds.x + bounds.width - maxX) < 1e-2);
+        assert.ok(Math.abs(bounds.y + bounds.height - maxY) < 1e-2);
+    }
+    // Slanted steep curve bulges outside the endpoint rectangle on both axes.
+    const slanted = arrowCurveBounds({ type: 'arrow', x1: 0, y1: 0, x2: 100, y2: 100, bend: 100, width: 3 });
+    assert.ok(slanted.x < 0);
+    assert.ok(slanted.y + slanted.height > 100);
+});
+
+test('arrowShaftDistance matches numerical distance across flat, slight, steep and reversed curves', () => {
+    const arrows = [
+        { x1: 0, y1: 0, x2: 100, y2: 0, bend: 0 },
+        { x1: 0, y1: 0, x2: 100, y2: 0, bend: 1e-5 },
+        { x1: 0, y1: 0, x2: 100, y2: 0, bend: 0.01 },
+        { x1: 0, y1: 0, x2: 100, y2: 0, bend: 8 },
+        { x1: 0, y1: 0, x2: 100, y2: 0, bend: -45 },
+        { x1: 100, y1: 0, x2: 0, y2: 0, bend: 120 },
+        { x1: 0, y1: 0, x2: 0, y2: 60, bend: 180 },
+        { x1: 10, y1: 20, x2: 40, y2: 30, bend: -200 },
+    ];
+    const queries = [
+        { x: -30, y: 0 },
+        { x: 0, y: 0 },
+        { x: 25, y: 15 },
+        { x: 50, y: 0 },
+        { x: 50, y: 50 },
+        { x: 50, y: -50 },
+        { x: 50, y: 160 },
+        { x: 50, y: -160 },
+        { x: 75, y: 20 },
+        { x: 130, y: 10 },
+        { x: 20, y: -120 },
+    ];
+    for (const arrow of arrows) {
+        for (const point of queries) {
+            const analytic = arrowShaftDistance(arrow, point);
+            const numeric = numericShaftDistance(arrow, point);
+            assert.ok(
+                Math.abs(analytic - numeric) < 0.08,
+                `bend=${arrow.bend} p=(${point.x},${point.y}): analytic=${analytic} numeric=${numeric}`,
+            );
+            if (Math.abs(arrow.bend) > 1e-4) assert.ok(analytic <= numeric + 1e-9);
+            else assert.ok(analytic <= numeric + 1e-4);
+        }
+    }
+});
+
+test('curved arrow hit testing follows the visible shaft, tangent-aligned wings and stroke tolerance', () => {
+    const arrow = { type: 'arrow', x1: 100, y1: 200, x2: 300, y2: 200, bend: 80, width: 6 };
+    // Midpoint on the curved shaft at (200, 280) hits; empty chord midpoint (200, 200) misses.
+    assert.equal(arrowHit(arrow, { x: 200, y: 280 }), true);
+    assert.equal(arrowHit(arrow, { x: 200, y: 285 }), true); // tolerance = max(5, 6/2 + 2) = 5
+    assert.equal(arrowHit(arrow, { x: 200, y: 286 }), false);
+    assert.equal(arrowHit(arrow, { x: 200, y: 200 }), false);
+    assert.equal(annotationHit(arrow, { x: 200, y: 280 }), true);
+    assert.equal(annotationHit(arrow, { x: 200, y: 200 }), false);
+
+    // Check tangent-aligned wing tips hit while the opposite straight-line wing tip misses.
+    const [, , wingA, wingB] = arrowPoints(arrow);
+    assert.equal(arrowHit(arrow, { x: wingA[0], y: wingA[1] }), true);
+    assert.equal(arrowHit(arrow, { x: wingB[0], y: wingB[1] }), true);
+    const [, , , straightWingB] = arrowPoints({ ...arrow, bend: 0 });
+    assert.equal(arrowHit(arrow, { x: straightWingB[0], y: straightWingB[1] }), false);
+});
+
+test('arrow tool draws straight arrows; bend handle bends both ways, projects onto normal and snaps straight', () => {
+    const e = editor();
+    selection(e);
+    draw(e, 'arrow', { x: 100, y: 200 }, { x: 300, y: 200 });
+    assert.equal(e.annotations[0].bend, undefined);
+    e.pointerDown({ x: 200, y: 200 });
+    e.pointerUp({ x: 200, y: 200 });
+    assert.equal(e.selectedId, e.annotations[0].id);
+    assert.deepEqual(e.hitTarget({ x: 100, y: 200 }), { kind: 'annotation-handle', handle: 'start' });
+    assert.deepEqual(e.hitTarget({ x: 300, y: 200 }), { kind: 'annotation-handle', handle: 'end' });
+    assert.deepEqual(e.hitTarget({ x: 200, y: 200 }), { kind: 'annotation-handle', handle: 'bend' });
+
+    // Bend in positive direction with diagonal drag (only normal component counts) and fixed endpoints.
+    e.pointerDown({ x: 200, y: 200 });
+    assert.equal(e.interaction, 'annotation-resize');
+    assert.equal(e.interactionHandle, 'bend');
+    e.pointerMove({ x: 240, y: 260 });
+    assert.equal(e.annotations[0].bend, 60);
+    assert.deepEqual(
+        [e.annotations[0].x1, e.annotations[0].y1, e.annotations[0].x2, e.annotations[0].y2],
+        [100, 200, 300, 200],
+    );
+    e.pointerMove({ x: 210, y: 280 });
+    e.pointerUp({ x: 210, y: 280 });
+    assert.equal(e.annotations[0].bend, 80);
+    assert.deepEqual(e.hitTarget({ x: 200, y: 280 }), { kind: 'annotation-handle', handle: 'bend' });
+    assert.equal(e.hitTarget({ x: 200, y: 200 }).kind, 'selection');
+
+    // Undo restores the straight arrow in a single step; redo restores the final curve.
+    assert.equal(e.undo(), true);
+    assert.equal(e.annotations[0].bend, undefined);
+    assert.equal(e.redo(), true);
+    assert.equal(e.annotations[0].bend, 80);
+
+    // Bend to the opposite side.
+    drag(e, { x: 200, y: 280 }, { x: 200, y: 150 });
+    assert.equal(e.annotations[0].bend, -50);
+
+    // Straighten by dragging within ARROW_BEND_SNAP of the chord.
+    drag(e, { x: 200, y: 150 }, { x: 200, y: 200 + ARROW_BEND_SNAP - 1 });
+    assert.equal(e.annotations[0].bend, undefined);
+});
+
+test('bend handle preserves grab offset, ignores off-centre clicks and breaks ties toward endpoints', () => {
+    const e = editor();
+    selection(e);
+    draw(e, 'arrow', { x: 100, y: 200 }, { x: 300, y: 200 });
+    e.pointerDown({ x: 200, y: 200 });
+    e.pointerUp({ x: 200, y: 200 });
+    // Reachable stored bend (> ARROW_BEND_SNAP) moves the handle to (200, 220); clicks stay offset from it.
+    e.annotations[0].bend = 20;
+    const historyLength = e.history.undoStack.length;
+    drag(e, { x: 204, y: 226 }, { x: 204, y: 226 });
+    assert.equal(e.annotations[0].bend, 20);
+    assert.equal(e.history.undoStack.length, historyLength);
+
+    // Dragging away and returning to the exact grab point restores original bend with no undo entry.
+    e.pointerDown({ x: 204, y: 226 });
+    e.pointerMove({ x: 204, y: 276 });
+    assert.equal(e.annotations[0].bend, 70);
+    e.pointerMove({ x: 204, y: 226 });
+    e.pointerUp({ x: 204, y: 226 });
+    assert.equal(e.annotations[0].bend, 20);
+    assert.equal(e.history.undoStack.length, historyLength);
+
+    // Grab offset is preserved during a real bend drag.
+    drag(e, { x: 204, y: 226 }, { x: 204, y: 266 });
+    assert.equal(e.annotations[0].bend, 60);
+
+    // Short arrow with overlapping handle hit areas: nearest wins, exact tie prefers endpoints.
+    draw(e, 'arrow', { x: 100, y: 100 }, { x: 110, y: 100 });
+    e.selectedId = e.annotations[1].id;
+    assert.equal(e.hitTarget({ x: 100, y: 100 }).handle, 'start');
+    assert.equal(e.hitTarget({ x: 105, y: 100 }).handle, 'bend');
+    assert.equal(e.hitTarget({ x: 110, y: 100 }).handle, 'end');
+    assert.equal(e.hitTarget({ x: 102.5, y: 100 }).handle, 'start');
+    assert.equal(e.hitTarget({ x: 107.5, y: 100 }).handle, 'end');
+});
+
+test('curved arrow translation, endpoint resize, styling, deletion, stacking and selection clipping', () => {
+    const e = editor();
+    selection(e);
+    draw(e, 'rectangle', { x: 150, y: 160 }, { x: 250, y: 240 });
+    draw(e, 'arrow', { x: 100, y: 200 }, { x: 300, y: 200 });
+    const rectId = e.annotations[0].id;
+    const arrowId = e.annotations[1].id;
+
+    // Bend arrow away from chord so empty chord midpoint hits underlying rectangle edge instead.
+    e.selectedId = arrowId;
+    drag(e, { x: 200, y: 200 }, { x: 200, y: 280 });
+    assert.equal(e.annotations[1].bend, 80);
+    e.selectedId = null;
+    assert.deepEqual(e.hitTarget({ x: 200, y: 280 }), { kind: 'annotation', id: arrowId });
+    assert.deepEqual(e.hitTarget({ x: 200, y: 240 }), { kind: 'annotation', id: rectId });
+
+    // Translate curved arrow by dragging its curved shaft.
+    drag(e, { x: 200, y: 280 }, { x: 220, y: 260 });
+    assert.deepEqual(
+        [e.annotations[1].x1, e.annotations[1].y1, e.annotations[1].x2, e.annotations[1].y2, e.annotations[1].bend],
+        [120, 180, 320, 180, 80],
+    );
+    assert.equal(e.undo(), true);
+    assert.deepEqual([e.annotations[1].x1, e.annotations[1].y1, e.annotations[1].bend], [100, 200, 80]);
+    assert.equal(e.redo(), true);
+
+    // Drag endpoint keeping other fixed, preserving signed bend relative to new chord.
+    drag(e, { x: 320, y: 180 }, { x: 320, y: 280 });
+    assert.deepEqual(
+        [e.annotations[1].x1, e.annotations[1].y1, e.annotations[1].x2, e.annotations[1].y2, e.annotations[1].bend],
+        [120, 180, 320, 280, 80],
+    );
+    // Attempt to collapse end onto start is rejected.
+    drag(e, { x: 320, y: 280 }, { x: 120, y: 180 });
+    assert.deepEqual([e.annotations[1].x2, e.annotations[1].y2], [320, 280]);
+
+    // Style edits preserve bend.
+    e.setStyle({ width: 8, color: '#0000ff', gradient: true });
+    assert.deepEqual(
+        [e.annotations[1].width, e.annotations[1].color, e.annotations[1].gradient, e.annotations[1].bend],
+        [8, '#0000ff', true, 80],
+    );
+    assert.equal(e.undo(), true);
+    assert.equal(e.annotations[1].bend, 80);
+    assert.equal(e.annotations[1].color, '#ff0000');
+    assert.equal(e.redo(), true);
+
+    // Delete and undo restore exact curve, style and stacking order.
+    assert.equal(e.deleteSelected(), true);
+    assert.deepEqual(
+        e.annotations.map((a) => a.id),
+        [rectId],
+    );
+    assert.equal(e.undo(), true);
+    assert.deepEqual(
+        e.annotations.map((a) => a.id),
+        [rectId, arrowId],
+    );
+    assert.deepEqual(
+        [e.annotations[1].bend, e.annotations[1].width, e.annotations[1].color, e.annotations[1].gradient],
+        [80, 8, '#0000ff', true],
+    );
+
+    // Selection clipping excludes curved shaft portion outside selection.
+    const g = arrowGeometry(e.annotations[1]);
+    e.selectedId = null;
+    e.selection = { x: 100, y: 150, width: 250, height: 120 }; // bottom at y = 270
+    assert.ok(g.midpoint.y > 270);
+    assert.deepEqual(e.hitTarget(g.midpoint), { kind: 'outside' });
+    assert.deepEqual(e.hitTarget({ x: 120, y: 180 }), { kind: 'annotation', id: arrowId });
 });

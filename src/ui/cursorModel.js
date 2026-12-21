@@ -9,6 +9,7 @@ const HANDLE_CURSORS = {
     sw: 'nesw-resize',
     start: 'move',
     end: 'move',
+    bend: 'move',
 };
 
 function gestureCursor(interaction, handle) {

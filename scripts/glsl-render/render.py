@@ -58,14 +58,39 @@ def segment(X, Y, a, b):
     return np.hypot(px - ab[0] * t, py - ab[1] * t), t
 
 
+def arrow_shaft(X, Y, tail, tip, bend, samples=2000):
+    """Distance and parameter t in [0, 1] to the quadratic shaft, by dense sampling (independent of the shader's cubic solver)."""
+    chord = tip - tail
+    length = float(np.hypot(chord[0], chord[1]))
+    if length <= 1e-6 or abs(bend) <= 1e-4:
+        return segment(X, Y, tail, tip)
+    tangent = chord / length
+    normal = np.array([-tangent[1], tangent[0]], dtype=float)
+    control = (tail + tip) * 0.5 + 2.0 * bend * normal
+    best_d2 = np.full(X.shape, np.inf)
+    best_t = np.zeros(X.shape)
+    for i in range(samples + 1):  # loop per sample: memory stays O(W*H)
+        t = i / samples
+        px, py = ((1 - t) ** 2 * tail + 2 * (1 - t) * t * control + t * t * tip)
+        d2 = (X - px) ** 2 + (Y - py) ** 2
+        better = d2 < best_d2
+        best_d2[better] = d2[better]
+        best_t[better] = t
+    return np.sqrt(best_d2), best_t
+
+
 def verify(case, img):
     name, W, H, u = case['name'], case['W'], case['H'], case['uniforms']
     R, G, B, A = img[..., 0], img[..., 1], img[..., 2], img[..., 3]
-    X, Y = np.meshgrid(np.arange(W) + 0.5, np.arange(H) + 0.5)
+    ox, oy = (float(v) for v in u.get('contentOffset', (0.0, 0.0)))
+    clipped = bool(case.get('clipped')) or ox != 0.0 or oy != 0.0
+    # Match the shader's p = cogl_tex_coord_in[0].xy * textureSize - contentOffset.
+    X, Y = np.meshgrid(np.arange(W) + 0.5 - ox, np.arange(H) + 0.5 - oy)
     tail, tip, wing_a, wing_b = (np.array(u[k], dtype=float) for k in ('tail', 'tip', 'wingA', 'wingB'))
+    bend = float(u.get('bend', [0.0])[0])
     stroke, aa = u['stroke'][0], u['antialias'][0]
     half = stroke / 2
-    shaft, shaft_t = segment(X, Y, tail, tip)
+    shaft, shaft_t = arrow_shaft(X, Y, tail, tip, bend)
     d = np.minimum(shaft, np.minimum(segment(X, Y, tip, wing_a)[0], segment(X, Y, tip, wing_b)[0]))
 
     out = []
@@ -89,14 +114,22 @@ def verify(case, img):
     check('AA band exists at stroke/2 +- aa', band.any() and err <= aa + TOL,
           f'{int(band.sum())} px, max |d - stroke/2| = {err:.3f} (limit {aa + TOL:.3f})')
 
-    ring = np.zeros((H, W), bool)
-    ring[0, :] = ring[-1, :] = ring[:, 0] = ring[:, -1] = True
-    rmax = float(A[ring].max())
-    check('1-px border ring alpha < 0.01', rmax < TOL, f'max alpha={rmax:.2e}')
+    if clipped:
+        out.append(('SKIP', f'{name}: 1-px border ring -- clipped crop'))
+    else:
+        ring = np.zeros((H, W), bool)
+        ring[0, :] = ring[-1, :] = ring[:, 0] = ring[:, -1] = True
+        rmax = float(A[ring].max())
+        check('1-px border ring alpha < 0.01', rmax < TOL, f'max alpha={rmax:.2e}')
 
     shaft_mask = (shaft <= max(half, 0.5)) & (shaft_t >= 0.25) & (shaft_t <= 0.75)
-    smax = float(A[shaft_mask].max()) if shaft_mask.any() else 0.0
-    check('shaft mid-section alpha >= 0.5', smax >= 0.5, f'{int(shaft_mask.sum())} px, max alpha={smax:.4f}')
+    if shaft_mask.any():
+        smax = float(A[shaft_mask].max())
+        check('shaft mid-section alpha >= 0.5', smax >= 0.5, f'{int(shaft_mask.sum())} px, max alpha={smax:.4f}')
+    elif clipped:
+        out.append(('SKIP', f'{name}: shaft mid-section -- outside crop'))
+    else:
+        check('shaft mid-section alpha >= 0.5', False, '0 px')
 
     over = float(np.maximum.reduce([R - A, G - A, B - A]).max())
     check('premultiplied: every channel <= alpha', over <= TOL, f'max(channel - alpha)={over:.2e}')
@@ -110,10 +143,18 @@ def verify(case, img):
     else:
         full = A > 0.99
         if not full.any():
-            check('gradient: fully covered pixels exist', False, 'no pixel with alpha > 0.99')
+            if clipped:
+                out.append(('SKIP', f'{name}: gradient -- no pixel with alpha > 0.99 inside crop'))
+            else:
+                check('gradient: fully covered pixels exist', False, 'no pixel with alpha > 0.99')
         else:
             want = case['gradient']
             for label, point, colour in (('tail', tail, want['from']), ('tip', tip, want['to'])):
+                if clipped:
+                    x0, y0 = -ox, -oy
+                    if not (x0 <= point[0] < x0 + W and y0 <= point[1] < y0 + H):
+                        out.append(('SKIP', f'{name}: gradient colour at {label} -- endpoint outside crop'))
+                        continue
                 dist2 = np.where(full, (X - point[0]) ** 2 + (Y - point[1]) ** 2, np.inf)
                 j, i = np.unravel_index(int(np.argmin(dist2)), dist2.shape)
                 got = img[j, i, :3] / img[j, i, 3]

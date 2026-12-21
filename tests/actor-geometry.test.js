@@ -125,10 +125,70 @@ test('arrow uniforms put the tail, tip and head ends in resource pixels from the
                 (53 - 24 * Math.cos(angle + (sign * Math.PI) / 6) - x) * scale,
                 (57 - 24 * Math.sin(angle + (sign * Math.PI) / 6) - y) * scale,
             ]);
+        assertClose(uniforms.bend, [0]);
         assertClose(uniforms.stroke, [6 * scale]);
         assertClose(uniforms.antialias, [scale]);
     }
     assert.deepEqual(arrowUniforms({ type: 'arrow', x1: 0, y1: 0, x2: 9, y2: 0, width: 3 }, 2, 4 / 3).antialias, [1.5]);
+});
+
+function assertCurveInsideBounds(annotation) {
+    const bounds = arrowBounds(annotation);
+    const uniforms = arrowUniforms(annotation, 1, 1);
+    const { x1, y1, x2, y2, width, bend } = annotation;
+    assertClose(uniforms.bend, [bend]);
+    const reach = width / 2 + 0.5;
+    for (const [px, py] of [uniforms.tail, uniforms.tip, uniforms.wingA, uniforms.wingB]) {
+        assert.ok(px - reach >= -1e-9 && px + reach <= bounds.width + 1e-9);
+        assert.ok(py - reach >= -1e-9 && py + reach <= bounds.height + 1e-9);
+    }
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    const cx = (x1 + x2) / 2 + 2 * bend * (-dy / len);
+    const cy = (y1 + y2) / 2 + 2 * bend * (dx / len);
+    for (let i = 0; i <= 40; i++) {
+        const t = i / 40;
+        const u = 1 - t;
+        const qx = u * u * x1 + 2 * u * t * cx + t * t * x2 - bounds.x;
+        const qy = u * u * y1 + 2 * u * t * cy + t * t * y2 - bounds.y;
+        assert.ok(qx - reach >= -1e-9 && qx + reach <= bounds.width + 1e-9);
+        assert.ok(qy - reach >= -1e-9 && qy + reach <= bounds.height + 1e-9);
+    }
+}
+
+test('curved arrow bounds and uniforms cover the quadratic shaft, wings, stroke and fringe', () => {
+    const chords = [
+        [100, 100, 220, 140],
+        [220, 140, 100, 100],
+        [150, 80, 150, 200],
+        [120, 120, 150, 120],
+    ];
+    for (const [x1, y1, x2, y2] of chords)
+        for (const bend of [-60, -25, 0, 25, 60])
+            for (const width of [1, 3, 30]) assertCurveInsideBounds({ type: 'arrow', x1, y1, x2, y2, width, bend });
+    const zero = { type: 'arrow', x1: 30, y1: 40, x2: 30, y2: 40, width: 6, bend: 45 };
+    const zeroBounds = arrowBounds(zero);
+    assert.ok(zeroBounds.width >= 0 && zeroBounds.height >= 0);
+    assertClose(arrowUniforms(zero, 2, 1).bend, [0]);
+});
+
+test('curved arrow gradient axis keeps tail-to-tip relative to expanded bounds across scales', () => {
+    const shades = gradientShades('#ff0000');
+    for (const bend of [-40, 40]) {
+        const annotation = { type: 'arrow', x1: 20, y1: 50, x2: 120, y2: 70, width: 10, bend, gradient: true };
+        const bounds = arrowBounds(annotation);
+        for (const scale of [1, 2, 4 / 3]) {
+            const uniforms = arrowUniforms(annotation, scale, 4 / 3);
+            assertClose(uniforms.bend, [bend * scale]);
+            assertClose(uniforms.antialias, [scale / (4 / 3)]);
+            const grad = gradientUniforms(annotation, bounds, shades, scale);
+            assertClose(grad.gradStart, [(20 - bounds.x) * scale, (50 - bounds.y) * scale]);
+            assertClose(grad.gradEnd, [(120 - bounds.x) * scale, (70 - bounds.y) * scale]);
+            assertNear(grad.gradFrom, shades.from);
+            assertNear(grad.gradTo, shades.to);
+        }
+    }
 });
 
 function assertClose(actual, expected) {

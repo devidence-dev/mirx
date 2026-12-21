@@ -222,4 +222,17 @@ test('refresh resolves cursors and repicks controls after placement and tool cha
     view.editor.interactionHandle = 'se';
     view._refresh();
     assert.equal(view.cursor, 'NWSE_RESIZE');
+    // Arrow bend handle shows move cursor on hover and persists across the toolbar during a bend drag.
+    view.editor.interaction = null;
+    view.editor.interactionHandle = null;
+    f.pick(null);
+    view.editor.hitTarget = () => ({ kind: 'annotation-handle', handle: 'bend' });
+    view._refresh();
+    assert.equal(view.cursor, 'MOVE');
+    view.editor.interaction = 'annotation-resize';
+    view.editor.interactionHandle = 'bend';
+    f.pick(f.button);
+    view.editor.hitTarget = () => ({ kind: 'outside' });
+    view._refresh();
+    assert.equal(view.cursor, 'MOVE');
 });

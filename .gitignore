@@ -20,3 +20,6 @@ docs/
 
 # Coverage report (npm run coverage)
 lcov.info
+
+# Temporary directory
+temp/*
