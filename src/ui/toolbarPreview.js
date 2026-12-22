@@ -178,7 +178,8 @@ function drawSeparator(cr, x, y, vertical) {
     cr.fill();
 }
 
-function drawControl(cr, item, x, y, vertical, settings, icons, fill) {
+function drawControl(cr, item, x, y, ctx) {
+    const { vertical, settings, icons, fill } = ctx;
     switch (item.type) {
         case 'separator':
             drawSeparator(cr, x, y, vertical);
@@ -265,16 +266,12 @@ function drawBar(cr, box, items, vertical, sample, settings, icons) {
     let cursor = PADDING;
     for (const item of items) {
         const center = cursor + item.length / 2;
-        drawControl(
-            cr,
-            item,
-            x + (vertical ? width / 2 : center),
-            y + (vertical ? center : height / 2),
+        drawControl(cr, item, x + (vertical ? width / 2 : center), y + (vertical ? center : height / 2), {
             vertical,
             settings,
             icons,
             fill,
-        );
+        });
         cursor += item.length + SPACING;
     }
 }

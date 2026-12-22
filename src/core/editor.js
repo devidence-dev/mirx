@@ -161,6 +161,8 @@ function squareEnd(start, point) {
 
 /** Session model. It has no knowledge of GNOME, the clipboard, files or rendering. */
 export class Editor {
+    ctrlSelect = false;
+
     constructor({
         monitors,
         windows = [],
@@ -178,7 +180,6 @@ export class Editor {
         this.annotations = [];
         this.selectedId = null;
         this.tool = null;
-        this.ctrlSelect = false;
         const appearance = normalizeAppearance({ color, width, gradient, toolWidths });
         this.fallbackWidth = appearance.width;
         this.toolWidths = appearance.toolWidths;
@@ -382,7 +383,7 @@ export class Editor {
     }
 
     _selectedHandleAt(selected, point) {
-        if (selected.type !== 'arrow') return handleAt(annotationRect(selected), point);
+        if (selected.type !== 'arrow') return handleAt(annotationRect(selected), point) ?? null;
         const { midpoint } = arrowGeometry(selected);
         // Endpoint precedence for exact distance ties.
         const candidates = [

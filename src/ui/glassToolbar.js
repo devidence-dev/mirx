@@ -272,7 +272,7 @@ export const GlassToolbar = GObject.registerClass(
 
         setButtonOpacity(value) {
             const fill = buttonFill(value);
-            if (this._buttonFill && this._buttonFill.rest === fill.rest) return;
+            if (this._buttonFill?.rest === fill.rest) return;
             this._buttonFill = fill;
             for (const button of this._buttons) button.setFill(fill);
         }

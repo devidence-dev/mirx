@@ -61,7 +61,8 @@ async function ensureDirectory(directory) {
 
 // Creates the first free Screenshot_<timestamp>[-n].<extension>; an existing file bumps the suffix.
 async function createUniqueFile(dir, timestamp, extension, isCancelled) {
-    for (let n = 0; !isCancelled(); n++) {
+    let n = 0;
+    while (!isCancelled()) {
         const suffix = n ? `-${n}` : '';
         const file = dir.get_child(`Screenshot_${timestamp}${suffix}.${extension}`);
         try {
@@ -69,6 +70,7 @@ async function createUniqueFile(dir, timestamp, extension, isCancelled) {
         } catch (error) {
             if (!error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.EXISTS)) throw error;
         }
+        n++;
     }
     return null;
 }
@@ -109,7 +111,8 @@ export class ImageOutput {
         const start = GLib.get_monotonic_time();
         return () => {
             const elapsed = (GLib.get_monotonic_time() - start) / 1000;
-            console.debug(`mirx-perf ${phase} ms=${elapsed}${details ? ` ${details}` : ''}`);
+            const suffix = details ? ` ${details}` : '';
+            console.debug(`mirx-perf ${phase} ms=${elapsed}${suffix}`);
         };
     }
 

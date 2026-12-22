@@ -116,7 +116,9 @@ export const GlassButton = GObject.registerClass(
                 this.style = '';
                 return;
             }
-            const alpha = this.pressed ? this._fill[this._pressedKey] : this.hover ? this._fill.hover : this._fill.rest;
+            let alpha = this._fill.rest;
+            if (this.pressed) alpha = this._fill[this._pressedKey];
+            else if (this.hover) alpha = this._fill.hover;
             this.style = `background-color: rgba(255, 255, 255, ${Number(alpha.toFixed(4))});`;
         }
 

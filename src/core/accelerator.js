@@ -14,7 +14,7 @@ const MODIFIERS = {
 
 /** Formats a GTK accelerator such as `<Alt><Shift>x` as `Alt+Shift+X`; returns '' when it is empty or invalid. */
 export function formatAccelerator(accelerator) {
-    const match = /^((?:<[A-Za-z0-9_]+>)*)([^<>\s]+)$/.exec(typeof accelerator === 'string' ? accelerator.trim() : '');
+    const match = /^((?:<\w+>)*)([^<>\s]+)$/.exec(typeof accelerator === 'string' ? accelerator.trim() : '');
     if (!match) return '';
     const parts = [];
     const modifiers = match[1] ? match[1].slice(1, -1).split('><') : [];

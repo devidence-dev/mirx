@@ -17,7 +17,9 @@ function hintOutwardDirection(normal, bend) {
 function axisPlacement(center, size, dir, offset, min, max) {
     const before = center - offset - size;
     const after = center + offset;
-    const primary = dir <= 0 ? (before < min ? after : before) : after + size > max ? before : after;
+    let primary = after;
+    if (dir <= 0) primary = before < min ? after : before;
+    else if (after + size > max) primary = before;
     return Math.round(Math.max(min, Math.min(primary, max - size)));
 }
 

@@ -1,8 +1,8 @@
 import { supportsGradient } from '../core/editor.js';
 import { clamp } from '../core/geometry.js';
-import { BAR_GAP, BUTTON_FILL_DELTAS, DEFAULT_BUTTON_OPACITY, DEFAULT_TRANSLUCENCY, SWATCH_SIZE } from './tokens.js';
+import { BUTTON_FILL_DELTAS, DEFAULT_BUTTON_OPACITY, DEFAULT_TRANSLUCENCY } from './tokens.js';
 
-export { BAR_GAP, DEFAULT_BUTTON_OPACITY, DEFAULT_TRANSLUCENCY, SWATCH_SIZE };
+export { BAR_GAP, DEFAULT_BUTTON_OPACITY, DEFAULT_TRANSLUCENCY, SWATCH_SIZE } from './tokens.js';
 
 export const TOOLS = [
     { id: 'select', name: 'Select and move', key: 'V', icon: 'select-move-symbolic.svg', hint: '' },
@@ -138,7 +138,9 @@ export function toolForKey(char) {
 }
 
 export function tooltipText(name, shortcut, hint) {
-    return `${name}${shortcut ? ` (${shortcut})` : ''}${hint ? ` · ${hint}` : ''}`;
+    const shortcutPart = shortcut ? ` (${shortcut})` : '';
+    const hintPart = hint ? ` · ${hint}` : '';
+    return `${name}${shortcutPart}${hintPart}`;
 }
 
 export function toolbarState(editor, appearance = null, primaryAction = appearance?.primaryAction ?? 'copy') {

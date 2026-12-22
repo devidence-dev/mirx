@@ -12,6 +12,7 @@ Local run in an ephemeral container (no host GL or Python packages needed):
 import json
 import os
 import sys
+from dataclasses import dataclass
 
 import moderngl
 import numpy as np
@@ -79,11 +80,124 @@ def arrow_shaft(X, Y, tail, tip, bend, samples=2000):
     return np.sqrt(best_d2), best_t
 
 
+@dataclass
+class Frame:
+    """Everything the per-case checks read, computed once by verify()."""
+    name: str
+    W: int
+    H: int
+    ox: float
+    oy: float
+    clipped: bool
+    X: np.ndarray
+    Y: np.ndarray
+    img: np.ndarray
+    R: np.ndarray
+    G: np.ndarray
+    B: np.ndarray
+    A: np.ndarray
+    tail: np.ndarray
+    tip: np.ndarray
+    stroke: float
+    aa: float
+    half: float
+    d: np.ndarray
+    shaft: np.ndarray
+    shaft_t: np.ndarray
+
+
+def _check(f, out, label, ok, detail):
+    out.append(('PASS' if ok else 'FAIL', f'{f.name}: {label} -- {detail}'))
+
+
+def _check_inside(f, out):
+    inner = f.d < f.half - f.aa
+    if inner.any():
+        lo = float(f.A[inner].min())
+        _check(f, out, 'coverage ~1 where d < stroke/2 - aa', lo >= 1 - TOL, f'{int(inner.sum())} px, min alpha={lo:.4f}')
+    else:
+        out.append(('SKIP', f'{f.name}: coverage ~1 inside -- no pixel has d < stroke/2 - aa (stroke {f.stroke}, aa {f.aa:.2f})'))
+
+
+def _check_outside(f, out):
+    outer = f.d > f.half + f.aa
+    hi = float(f.A[outer].max()) if outer.any() else 1.0
+    _check(f, out, 'coverage ~0 where d > stroke/2 + aa', outer.any() and hi < TOL, f'{int(outer.sum())} px, max alpha={hi:.2e}')
+
+
+def _check_aa_band(f, out):
+    band = (f.A > 0.05) & (f.A < 0.95)
+    err = float(np.abs(f.d[band] - f.half).max()) if band.any() else float('inf')
+    _check(f, out, 'AA band exists at stroke/2 +- aa', band.any() and err <= f.aa + TOL,
+           f'{int(band.sum())} px, max |d - stroke/2| = {err:.3f} (limit {f.aa + TOL:.3f})')
+
+
+def _check_border(f, out):
+    if f.clipped:
+        out.append(('SKIP', f'{f.name}: 1-px border ring -- clipped crop'))
+        return
+    ring = np.zeros((f.H, f.W), bool)
+    ring[0, :] = ring[-1, :] = ring[:, 0] = ring[:, -1] = True
+    rmax = float(f.A[ring].max())
+    _check(f, out, '1-px border ring alpha < 0.01', rmax < TOL, f'max alpha={rmax:.2e}')
+
+
+def _check_shaft(f, out):
+    mask = (f.shaft <= max(f.half, 0.5)) & (f.shaft_t >= 0.25) & (f.shaft_t <= 0.75)
+    if mask.any():
+        smax = float(f.A[mask].max())
+        _check(f, out, 'shaft mid-section alpha >= 0.5', smax >= 0.5, f'{int(mask.sum())} px, max alpha={smax:.4f}')
+    elif f.clipped:
+        out.append(('SKIP', f'{f.name}: shaft mid-section -- outside crop'))
+    else:
+        _check(f, out, 'shaft mid-section alpha >= 0.5', False, '0 px')
+
+
+def _check_premultiplied(f, out):
+    over = float(np.maximum.reduce([f.R - f.A, f.G - f.A, f.B - f.A]).max())
+    _check(f, out, 'premultiplied: every channel <= alpha', over <= TOL, f'max(channel - alpha)={over:.2e}')
+
+
+def _check_flat(f, out):
+    dr = float(np.abs(f.R - f.A).max())
+    dg = float(np.abs(f.G).max())
+    db = float(np.abs(f.B).max())
+    _check(f, out, 'flat: R = alpha, G = B = 0', dr < TOL and dg < TOL and db < TOL,
+           f'max|R-A|={dr:.2e} max|G|={dg:.2e} max|B|={db:.2e}')
+
+
+def _check_gradient_endpoint(f, out, label, point, colour, key):
+    full = f.A > 0.99
+    if f.clipped:
+        x0, y0 = -f.ox, -f.oy
+        if not (x0 <= point[0] < x0 + f.W and y0 <= point[1] < y0 + f.H):
+            out.append(('SKIP', f'{f.name}: gradient colour at {label} -- endpoint outside crop'))
+            return
+    dist2 = np.where(full, (f.X - point[0]) ** 2 + (f.Y - point[1]) ** 2, np.inf)
+    j, i = np.unravel_index(int(np.argmin(dist2)), dist2.shape)
+    got = f.img[j, i, :3] / f.img[j, i, 3]
+    diff = float(np.abs(got - np.array(colour)).max())
+    _check(f, out, f'gradient colour at {label} == shades.{key}', diff <= COLOUR_TOL,
+           f'pixel ({f.X[j, i]:.1f}, {f.Y[j, i]:.1f}) rgb={np.round(got, 3).tolist()} '
+           f'want={np.round(colour, 3).tolist()} max diff={diff:.4f}')
+
+
+def _check_gradient(f, out, want):
+    if not (f.A > 0.99).any():
+        if f.clipped:
+            out.append(('SKIP', f'{f.name}: gradient -- no pixel with alpha > 0.99 inside crop'))
+        else:
+            _check(f, out, 'gradient: fully covered pixels exist', False, 'no pixel with alpha > 0.99')
+        return
+    _check_gradient_endpoint(f, out, 'tail', f.tail, want['from'], 'from')
+    _check_gradient_endpoint(f, out, 'tip', f.tip, want['to'], 'to')
+
+
 def verify(case, img):
     name, W, H, u = case['name'], case['W'], case['H'], case['uniforms']
     R, G, B, A = img[..., 0], img[..., 1], img[..., 2], img[..., 3]
     ox, oy = (float(v) for v in u.get('contentOffset', (0.0, 0.0)))
-    clipped = bool(case.get('clipped')) or ox != 0.0 or oy != 0.0
+    clipped = bool(case.get('clipped')) or bool(ox or oy)
     # Match the shader's p = cogl_tex_coord_in[0].xy * textureSize - contentOffset.
     X, Y = np.meshgrid(np.arange(W) + 0.5 - ox, np.arange(H) + 0.5 - oy)
     tail, tip, wing_a, wing_b = (np.array(u[k], dtype=float) for k in ('tail', 'tip', 'wingA', 'wingB'))
@@ -92,77 +206,19 @@ def verify(case, img):
     half = stroke / 2
     shaft, shaft_t = arrow_shaft(X, Y, tail, tip, bend)
     d = np.minimum(shaft, np.minimum(segment(X, Y, tip, wing_a)[0], segment(X, Y, tip, wing_b)[0]))
+    f = Frame(name, W, H, ox, oy, clipped, X, Y, img, R, G, B, A, tail, tip, stroke, aa, half, d, shaft, shaft_t)
 
     out = []
-
-    def check(label, ok, detail):
-        out.append(('PASS' if ok else 'FAIL', f'{name}: {label} -- {detail}'))
-
-    inner = d < half - aa
-    if inner.any():
-        lo = float(A[inner].min())
-        check('coverage ~1 where d < stroke/2 - aa', lo >= 1 - TOL, f'{int(inner.sum())} px, min alpha={lo:.4f}')
-    else:
-        out.append(('SKIP', f'{name}: coverage ~1 inside -- no pixel has d < stroke/2 - aa (stroke {stroke}, aa {aa:.2f})'))
-
-    outer = d > half + aa
-    hi = float(A[outer].max()) if outer.any() else 1.0
-    check('coverage ~0 where d > stroke/2 + aa', outer.any() and hi < TOL, f'{int(outer.sum())} px, max alpha={hi:.2e}')
-
-    band = (A > 0.05) & (A < 0.95)
-    err = float(np.abs(d[band] - half).max()) if band.any() else float('inf')
-    check('AA band exists at stroke/2 +- aa', band.any() and err <= aa + TOL,
-          f'{int(band.sum())} px, max |d - stroke/2| = {err:.3f} (limit {aa + TOL:.3f})')
-
-    if clipped:
-        out.append(('SKIP', f'{name}: 1-px border ring -- clipped crop'))
-    else:
-        ring = np.zeros((H, W), bool)
-        ring[0, :] = ring[-1, :] = ring[:, 0] = ring[:, -1] = True
-        rmax = float(A[ring].max())
-        check('1-px border ring alpha < 0.01', rmax < TOL, f'max alpha={rmax:.2e}')
-
-    shaft_mask = (shaft <= max(half, 0.5)) & (shaft_t >= 0.25) & (shaft_t <= 0.75)
-    if shaft_mask.any():
-        smax = float(A[shaft_mask].max())
-        check('shaft mid-section alpha >= 0.5', smax >= 0.5, f'{int(shaft_mask.sum())} px, max alpha={smax:.4f}')
-    elif clipped:
-        out.append(('SKIP', f'{name}: shaft mid-section -- outside crop'))
-    else:
-        check('shaft mid-section alpha >= 0.5', False, '0 px')
-
-    over = float(np.maximum.reduce([R - A, G - A, B - A]).max())
-    check('premultiplied: every channel <= alpha', over <= TOL, f'max(channel - alpha)={over:.2e}')
-
+    _check_inside(f, out)
+    _check_outside(f, out)
+    _check_aa_band(f, out)
+    _check_border(f, out)
+    _check_shaft(f, out)
+    _check_premultiplied(f, out)
     if case['gradient'] is None:
-        dr = float(np.abs(R - A).max())
-        dg = float(np.abs(G).max())
-        db = float(np.abs(B).max())
-        check('flat: R = alpha, G = B = 0', dr < TOL and dg < TOL and db < TOL,
-              f'max|R-A|={dr:.2e} max|G|={dg:.2e} max|B|={db:.2e}')
+        _check_flat(f, out)
     else:
-        full = A > 0.99
-        if not full.any():
-            if clipped:
-                out.append(('SKIP', f'{name}: gradient -- no pixel with alpha > 0.99 inside crop'))
-            else:
-                check('gradient: fully covered pixels exist', False, 'no pixel with alpha > 0.99')
-        else:
-            want = case['gradient']
-            for label, point, colour in (('tail', tail, want['from']), ('tip', tip, want['to'])):
-                if clipped:
-                    x0, y0 = -ox, -oy
-                    if not (x0 <= point[0] < x0 + W and y0 <= point[1] < y0 + H):
-                        out.append(('SKIP', f'{name}: gradient colour at {label} -- endpoint outside crop'))
-                        continue
-                dist2 = np.where(full, (X - point[0]) ** 2 + (Y - point[1]) ** 2, np.inf)
-                j, i = np.unravel_index(int(np.argmin(dist2)), dist2.shape)
-                got = img[j, i, :3] / img[j, i, 3]
-                diff = float(np.abs(got - np.array(colour)).max())
-                check(f'gradient colour at {label} == shades.{"from" if label == "tail" else "to"}',
-                      diff <= COLOUR_TOL,
-                      f'pixel ({X[j, i]:.1f}, {Y[j, i]:.1f}) rgb={np.round(got, 3).tolist()} '
-                      f'want={np.round(colour, 3).tolist()} max diff={diff:.4f}')
+        _check_gradient(f, out, case['gradient'])
     return out, (R, G, B, A)
 
 

@@ -1,4 +1,8 @@
 export class PanelIndicatorController {
+    _indicator = null;
+    _cancelCapture = null;
+    _disposed = false;
+
     constructor({ isVisible, shortcutLabel, create, defer, openCapture, openPreferences }) {
         this._isVisible = isVisible;
         this._shortcutLabel = shortcutLabel;
@@ -6,9 +10,6 @@ export class PanelIndicatorController {
         this._defer = defer;
         this._openCapture = openCapture;
         this._openPreferences = openPreferences;
-        this._indicator = null;
-        this._cancelCapture = null;
-        this._disposed = false;
     }
 
     sync() {

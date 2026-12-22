@@ -26,7 +26,8 @@ export class ExportController {
 
     run(action, start) {
         if (this._isBusy()) return;
-        const started = start === undefined ? (this._perfLog?.() ? this._monotonicTime() : null) : start;
+        let started = start;
+        if (start === undefined) started = this._perfLog?.() ? this._monotonicTime() : null;
         this._finishText(true);
         this._refresh();
         this._onExport(

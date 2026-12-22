@@ -77,20 +77,20 @@ Annotations keep their screen position when you adjust the selection. Each annot
 
 ## ⌨️ Keyboard shortcuts
 
-| Key                              | Action                                                                                      |
-| -------------------------------- | ------------------------------------------------------------------------------------------- |
-| Alt+Shift+X                      | Open the capture (configurable)                                                             |
-| V / A / R / E / N / H / P / T    | Select/move / arrow / rectangle / ellipse / numbered marker / highlighter / pixelate / text |
+| Key                              | Action                                                                                                                                   |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Alt+Shift+X                      | Open the capture (configurable)                                                                                                          |
+| V / A / R / E / N / H / P / T    | Select/move / arrow / rectangle / ellipse / numbered marker / highlighter / pixelate / text                                              |
 | Hold Ctrl                        | Temporarily select, move or resize without changing the active tool; releasing Ctrl deselects (the select/move tool keeps its selection) |
-| Ctrl+A                           | Select the monitor under the pointer                                                        |
-| Arrow keys / Shift+arrow keys    | Move / resize the selection by one pixel                                                    |
-| Ctrl+C / Ctrl+S                  | Copy to clipboard / save to file                                                            |
-| Enter                            | Run the configured Enter action (copy or save)                                              |
-| Ctrl+Z / Ctrl+Shift+Z            | Undo / redo                                                                                 |
-| Delete                           | Delete the selected annotation (select/move tool)                                           |
-| Esc                              | Cancel text, deselect an annotation, or close the capture                                   |
-| Shift (while drawing an ellipse) | Perfect circle                                                                              |
-| Enter / Shift+Enter (text)       | Confirm / add a new line                                                                    |
+| Ctrl+A                           | Select the monitor under the pointer                                                                                                     |
+| Arrow keys / Shift+arrow keys    | Move / resize the selection by one pixel                                                                                                 |
+| Ctrl+C / Ctrl+S                  | Copy to clipboard / save to file                                                                                                         |
+| Enter                            | Run the configured Enter action (copy or save)                                                                                           |
+| Ctrl+Z / Ctrl+Shift+Z            | Undo / redo                                                                                                                              |
+| Delete                           | Delete the selected annotation (select/move tool)                                                                                        |
+| Esc                              | Cancel text, deselect an annotation, or close the capture                                                                                |
+| Shift (while drawing an ellipse) | Perfect circle                                                                                                                           |
+| Enter / Shift+Enter (text)       | Confirm / add a new line                                                                                                                 |
 
 Mouse: a new capture has no tool chosen (nothing highlighted). In that idle state the cursor is the normal arrow inside the selection, dragging inside does nothing, and only the eight handles resize the selection. Choose the select/move tool (click it or press V) to drag the selection by its empty interior, click an annotation to select, move or resize it, or double-click text to change its content.
 
