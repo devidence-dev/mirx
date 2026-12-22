@@ -6,8 +6,17 @@ import { WIDTH_RANGE } from '../core/editor.js';
 import { clamp } from '../core/geometry.js';
 import { GlassButton, animateScale } from './glassButton.js';
 import { GlassSurface } from './glassSurface.js';
-import { BAR_GAP, DEFAULT_BUTTON_OPACITY, DEFAULT_TRANSLUCENCY, GAP, MAX_DOT, SWATCH_SIZE } from './tokens.js';
+import {
+    BAR_GAP,
+    DEFAULT_BUTTON_OPACITY,
+    DEFAULT_TOOLBAR_SCALE,
+    DEFAULT_TRANSLUCENCY,
+    GAP,
+    MAX_DOT,
+    SWATCH_SIZE,
+} from './tokens.js';
 import { COLORS, TOOLS, buttonFill, toolbarLayout, tooltipText } from './toolbarModel.js';
+import { applyToolbarScale } from './toolbarTheme.js';
 
 export const GlassToolbar = GObject.registerClass(
     {
@@ -32,6 +41,7 @@ export const GlassToolbar = GObject.registerClass(
             perpendicular = false,
             translucency = DEFAULT_TRANSLUCENCY,
             buttonOpacity = DEFAULT_BUTTON_OPACITY,
+            scale: toolbarScale = DEFAULT_TOOLBAR_SCALE,
         }) {
             super._init({ style_class: 'mirx-toolbar' });
             this._styleSideName = 'below';
@@ -74,7 +84,6 @@ export const GlassToolbar = GObject.registerClass(
             const bottom = this._bar();
             this._styleBar = bottom;
             this._styleSide = () => this._styleSideName;
-            const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
             for (const [hex, name] of COLORS) {
                 const id = name.toLowerCase();
                 const button = this._registerButton(
@@ -91,8 +100,6 @@ export const GlassToolbar = GObject.registerClass(
                         side: this._styleSide,
                         tooltip: this._tooltip,
                         animationsEnabled: this._animationsEnabled,
-                        width: SWATCH_SIZE * scale,
-                        height: SWATCH_SIZE * scale,
                         x_align: Clutter.ActorAlign.CENTER,
                         y_align: Clutter.ActorAlign.CENTER,
                     }),
@@ -137,6 +144,7 @@ export const GlassToolbar = GObject.registerClass(
             this.setLayout(perpendicular);
             this.setTranslucency(translucency);
             this.setButtonOpacity(buttonOpacity);
+            this.setScale(toolbarScale);
             const settingsId = this._settings.connect('notify::enable-animations', () => {
                 if (!this._settings.enable_animations) this._settleAnimations();
             });
@@ -178,7 +186,26 @@ export const GlassToolbar = GObject.registerClass(
             for (const [key, button] of this._inks) button.checked = key === hex;
             if (previous) previous.animateScale(120);
             if (this._inks.has(hex)) this._inks.get(hex).animateScale(150, true);
-            this._dot.style = `width: ${MAX_DOT}px; height: ${MAX_DOT}px; border-radius: 999px; background-color: ${hex};`;
+            this._styleDot();
+        }
+
+        _styleDot() {
+            const side = Math.round(MAX_DOT * (this._factor ?? 1));
+            this._dot.style = `width: ${side}px; height: ${side}px; border-radius: 999px; background-color: ${this._ink};`;
+            this._dotSlot.style = `width: ${side}px; height: ${side}px;`;
+        }
+
+        setScale(percent) {
+            const factor = percent / 100;
+            if (this._factor === factor) return;
+            this._factor = factor;
+            const scope = `mirx-scale-${percent}`;
+            if (factor !== 1) applyToolbarScale(this._iconDir, factor, scope);
+            this.style_class = factor === 1 ? 'mirx-toolbar' : `mirx-toolbar ${scope}`;
+            const side = SWATCH_SIZE * factor * St.ThemeContext.get_for_stage(global.stage).scale_factor;
+            for (const button of this._inks.values()) button.set_size(side, side);
+            this._styleDot();
+            for (const surface of this._surfaces) surface.setRadius(factor);
         }
 
         setSize(width) {
@@ -288,6 +315,7 @@ export const GlassToolbar = GObject.registerClass(
             if (state.perpendicular !== undefined) this.setLayout(state.perpendicular);
             if (state.translucency !== undefined) this.setTranslucency(state.translucency);
             if (state.buttonOpacity !== undefined) this.setButtonOpacity(state.buttonOpacity);
+            if (state.scale !== undefined) this.setScale(state.scale);
         }
 
         placeFor(selection, monitor) {
@@ -310,13 +338,15 @@ export const GlassToolbar = GObject.registerClass(
                 size(style),
                 this._perpendicular,
                 GAP * displayScale,
-                BAR_GAP * displayScale,
+                BAR_GAP * displayScale * this._factor,
             );
             this._styleSideName = layout.styleSide;
             this._surfaces.forEach((surface, i) => {
                 const { x, y } = i ? layout.style : layout.main;
+                // shortcut: bars that do not fit the monitor are shrunk as an image, so text gets soft (e.g. a vertical bar at 150% on a 768 px tall screen); upgrade by lowering the CSS size instead.
                 surface.set_scale(layout.scale, layout.scale);
-                surface.set_position(x, y);
+                // Text on a fractional pixel renders smeared.
+                surface.set_position(Math.round(x), Math.round(y));
                 surface.sync();
                 if (entering) {
                     surface.ease({
@@ -420,13 +450,8 @@ export const GlassToolbar = GObject.registerClass(
                 x_align: Clutter.ActorAlign.CENTER,
                 y_align: Clutter.ActorAlign.CENTER,
             });
-            box.add_child(
-                new St.Bin({
-                    child: this._dot,
-                    style: `width: ${MAX_DOT}px; height: ${MAX_DOT}px;`,
-                    y_align: Clutter.ActorAlign.CENTER,
-                }),
-            );
+            this._dotSlot = new St.Bin({ child: this._dot, y_align: Clutter.ActorAlign.CENTER });
+            box.add_child(this._dotSlot);
             box.add_child(this._sizeLabel);
             this._sizeContent = box;
             this._sizeIndicatorActor = new St.Bin({

@@ -9,6 +9,7 @@
     <key name="format" type="s"><choices><choice value="PNG"/><choice value="JPG"/></choices><default>'PNG'</default><summary>Image format</summary></key>
     <key name="toolbar-translucency" type="i"><range min="0" max="100"/><default>80</default><summary>Glass toolbar translucency (percent)</summary></key>
     <key name="toolbar-button-opacity" type="i"><range min="0" max="100"/><default>28</default><summary>Toolbar button highlight opacity (percent)</summary></key>
+    <key name="toolbar-scale" type="i"><range min="70" max="150"/><default>100</default><summary>Toolbar size (percent)</summary></key>
     <key name="toolbar-perpendicular" type="b"><default>false</default><summary>Perpendicular color bar</summary></key>
     <key name="default-color" type="s"><default>'#ff0000'</default><summary>Default color</summary></key>
     <key name="annotation-gradient" type="b"><default>false</default><summary>Remembered annotation gradient</summary></key>

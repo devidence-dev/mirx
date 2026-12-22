@@ -10,6 +10,7 @@ import { CaptureSession } from './src/application/captureSession.js';
 import { PanelIndicatorController } from './src/application/panelIndicator.js';
 import { readAppearance, readToolbarAppearance, writeAppearance } from './src/platform/appearanceSettings.js';
 import { ScreenCapture } from './src/platform/capture.js';
+import { unloadToolbarScale } from './src/ui/toolbarTheme.js';
 import { GpuImageOutput } from './src/platform/gpuExport.js';
 import { Overlay } from './src/ui/overlay.js';
 import { createPanelIndicator } from './src/ui/panelIndicator.js';
@@ -107,6 +108,7 @@ export default class MirxExtension extends Extension {
         this._monitorId = this._sessionId = null;
         this._session?.destroy();
         this._session = null;
+        unloadToolbarScale();
         this._settings = null;
     }
 }

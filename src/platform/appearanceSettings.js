@@ -26,5 +26,6 @@ export function readToolbarAppearance(settings) {
         translucency: settings.get_int('toolbar-translucency'),
         buttonOpacity: settings.get_int('toolbar-button-opacity'),
         perpendicular: settings.get_boolean('toolbar-perpendicular'),
+        scale: settings.get_int('toolbar-scale'),
     };
 }

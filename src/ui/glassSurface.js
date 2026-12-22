@@ -43,6 +43,11 @@ const RoundedClip = GObject.registerClass(
             this.add_effect(this._mask);
         }
 
+        setRadius(radius) {
+            this._radius = radius;
+            this.queue_relayout();
+        }
+
         vfunc_allocate(box) {
             this.set_allocation(box);
             const w = box.get_width(),
@@ -96,6 +101,11 @@ export const GlassSurface = GObject.registerClass(
             this._clip.allocate(inner);
             this._child.allocate(inner);
             this.sync();
+        }
+
+        setRadius(factor) {
+            const displayScale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+            this._clip.setRadius(CORNER_RADIUS * displayScale * factor);
         }
 
         setTranslucency(value) {

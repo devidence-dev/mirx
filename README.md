@@ -112,6 +112,7 @@ Annotation colour and the gradient toggle are shared across tools and remembered
 | Glass translucency              | 80%             | 0–100% contribution of the frozen screenshot       |
 | Button highlight                | 28%             | 0–100% glass fill opacity for highlighted buttons  |
 | Perpendicular color bar         | Off             | Turn the style bar 90° at the main bar's right end |
+| Toolbar size                    | 100%            | 70–150%, scales the toolbar and its icons          |
 
 The **Toolbar** preferences page includes a live preview of the glass appearance. The perpendicular mode keeps the main bar horizontal and places the style bar vertically at its right end, adapting its direction to the available space.
 

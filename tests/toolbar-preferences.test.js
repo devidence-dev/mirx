@@ -5,7 +5,13 @@ import vm from 'node:vm';
 import { WIDTH_RANGE, normalizeAppearance } from '../src/core/editor.js';
 import { COLORS } from '../src/core/palette.js';
 import { readAppearance, readToolbarAppearance } from '../src/platform/appearanceSettings.js';
-import { DEFAULT_BUTTON_OPACITY, DEFAULT_TRANSLUCENCY } from '../src/ui/toolbarModel.js';
+import {
+    DEFAULT_BUTTON_OPACITY,
+    DEFAULT_TOOLBAR_SCALE,
+    DEFAULT_TRANSLUCENCY,
+    MAX_TOOLBAR_SCALE,
+    MIN_TOOLBAR_SCALE,
+} from '../src/ui/toolbarModel.js';
 
 const schema = readFileSync('schemas/org.gnome.shell.extensions.mirx.gschema.xml', 'utf8');
 
@@ -23,6 +29,16 @@ test('default-width schema range matches WIDTH_RANGE', () => {
     assert.ok(match, 'default-width range missing from gschema');
     assert.equal(Number(match[1]), WIDTH_RANGE.min);
     assert.equal(Number(match[2]), WIDTH_RANGE.max);
+});
+
+test('toolbar-scale schema range and default match the toolbar scale constants', () => {
+    const match = schema.match(
+        /<key name="toolbar-scale" type="i"><range min="(\d+)" max="(\d+)"\/><default>(\d+)<\/default>/,
+    );
+    assert.ok(match, 'toolbar-scale range or default missing from gschema');
+    assert.equal(Number(match[1]), MIN_TOOLBAR_SCALE);
+    assert.equal(Number(match[2]), MAX_TOOLBAR_SCALE);
+    assert.equal(Number(match[3]), DEFAULT_TOOLBAR_SCALE);
 });
 
 test('default-color schema default matches COLORS[0][0]', () => {
@@ -66,6 +82,7 @@ class Widget {
 test('toolbar settings controls and preview synchronize through GSettings', () => {
     const values = {
         'toolbar-perpendicular': false,
+        'toolbar-scale': DEFAULT_TOOLBAR_SCALE,
         'toolbar-translucency': DEFAULT_TRANSLUCENCY,
         'toolbar-button-opacity': DEFAULT_BUTTON_OPACITY,
         'enter-action': 'copy',
@@ -90,7 +107,7 @@ test('toolbar settings controls and preview synchronize through GSettings', () =
     };
     const previews = [];
     const source = readFileSync('prefs.js', 'utf8')
-        .replace(/^import .*;\n/gm, '')
+        .replace(/^import [\s\S]*?;\n/gm, '')
         .replace('export default class MirxPreferences', 'class MirxPreferences');
     const Preferences = vm.runInNewContext(`${source}\nMirxPreferences;`, {
         ExtensionPreferences: class {},
@@ -104,6 +121,9 @@ test('toolbar settings controls and preview synchronize through GSettings', () =
         WIDTH_RANGE,
         normalizeAppearance,
         DEFAULT_BUTTON_OPACITY,
+        DEFAULT_TOOLBAR_SCALE,
+        MIN_TOOLBAR_SCALE,
+        MAX_TOOLBAR_SCALE,
         DEFAULT_TRANSLUCENCY,
         readAppearance,
         readToolbarAppearance,
@@ -144,6 +164,8 @@ test('toolbar settings controls and preview synchronize through GSettings', () =
     settings.set_int('toolbar-button-opacity', 10);
     assert.equal(buttonOpacitySlider.get_value(), 10);
     assert.equal(previews.at(-1).buttonOpacity, 10);
+    settings.set_int('toolbar-scale', 130);
+    assert.equal(previews.at(-1).scale, 130);
     set('enter-action', 'save');
     assert.equal(previews.at(-1).primaryAction, 'save');
     set('default-color', '#0088ff');

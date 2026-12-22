@@ -493,7 +493,13 @@ export class Overlay {
         const primaryAction = this.enterAction();
         const appearance = this.toolbarAppearance?.();
         toolbar.sync(toolbarState(editor, appearance, primaryAction));
-        const placement = JSON.stringify([selection, monitor, primaryAction, appearance?.perpendicular]);
+        const placement = JSON.stringify([
+            selection,
+            monitor,
+            primaryAction,
+            appearance?.perpendicular,
+            appearance?.scale,
+        ]);
         if (placement !== this._placedFor) {
             toolbar.placeFor(selection, monitor);
             this._placedFor = placement;

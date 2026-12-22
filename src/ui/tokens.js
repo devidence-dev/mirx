@@ -42,5 +42,8 @@ export const BUTTON_FILL_DELTAS = Object.freeze({
 });
 export const DEFAULT_BUTTON_OPACITY = 28;
 export const DEFAULT_TRANSLUCENCY = 80;
+export const DEFAULT_TOOLBAR_SCALE = 100;
+export const MIN_TOOLBAR_SCALE = 70;
+export const MAX_TOOLBAR_SCALE = 150;
 export const SWATCH_BLACK_RING = '#a5a2ae';
 export const GLASS_TINT = Object.freeze({ r: 20, g: 10, b: 30, a: 0.12 });

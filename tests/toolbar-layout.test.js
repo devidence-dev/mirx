@@ -39,6 +39,9 @@ class Actor {
         child.parent = this;
         this.children.push(child);
     }
+    set_size(width, height) {
+        Object.assign(this, { width, height });
+    }
     get mapped() {
         return this.visible && (this.parent ? this.parent.mapped : Boolean(this._mapped));
     }
@@ -139,6 +142,9 @@ class Surface extends Actor {
     setTranslucency(value) {
         this.translucency = value;
     }
+    setRadius(factor) {
+        this.radius = factor;
+    }
     get_preferred_width() {
         return [0, this.bar.orientation === 1 ? 60 : 760];
     }
@@ -161,6 +167,15 @@ function make(scale = 1, { animations = true, ...options } = {}) {
         MAX_DOT,
         SWATCH_SIZE,
         DEFAULT_BUTTON_OPACITY,
+        DEFAULT_TOOLBAR_SCALE: 100,
+        applyToolbarScale: (_iconDir, _factor, scope) => {
+            if (context.loaded.includes(scope)) return;
+            context.loaded.length = 0;
+            context.loaded.push(scope);
+            context.loads.push(scope);
+        },
+        loaded: [],
+        loads: [],
         DEFAULT_TRANSLUCENCY,
         buttonFill,
         toolbarLayout,
@@ -221,7 +236,7 @@ function make(scale = 1, { animations = true, ...options } = {}) {
     ]) {
         toolbar.connect(name, (_actor, ...args) => signals.push([name, ...args]));
     }
-    return { toolbar, signals, tips, settings };
+    return { toolbar, signals, tips, settings, loaded: context.loaded, loads: context.loads };
 }
 
 const names = (bar) =>
@@ -653,4 +668,20 @@ test('setButtonOpacity applies inline glass fill to active controls and reacts t
         delete toolbar._savePill.style;
         toolbar._savePill.style = savedStyle;
     }
+});
+
+const base = { tool: null, ink: '#ff0000', size: 3, primaryAction: 'copy' };
+
+test('the toolbar size is applied to real lengths, loaded once per size, and kept across destroy', () => {
+    const { toolbar, loaded, loads } = make(2, { scale: 150 });
+    assert.deepEqual(loads, ['mirx-scale-150']);
+    for (const swatch of toolbar._inks.values()) assert.equal(swatch.width, 90);
+    toolbar.sync({ ...base, scale: 100 });
+    for (const swatch of toolbar._inks.values()) assert.equal(swatch.width, 60);
+    toolbar.sync({ ...base, scale: 150 });
+    assert.deepEqual(loads, ['mirx-scale-150']);
+    toolbar.sync({ ...base, scale: 70 });
+    assert.deepEqual(loads, ['mirx-scale-150', 'mirx-scale-70']);
+    toolbar.emit('destroy');
+    assert.deepEqual([...loaded], ['mirx-scale-70']);
 });

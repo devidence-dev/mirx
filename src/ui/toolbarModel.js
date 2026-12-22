@@ -2,7 +2,15 @@ import { supportsGradient } from '../core/editor.js';
 import { clamp } from '../core/geometry.js';
 import { BUTTON_FILL_DELTAS, DEFAULT_BUTTON_OPACITY, DEFAULT_TRANSLUCENCY } from './tokens.js';
 
-export { BAR_GAP, DEFAULT_BUTTON_OPACITY, DEFAULT_TRANSLUCENCY, SWATCH_SIZE } from './tokens.js';
+export {
+    BAR_GAP,
+    DEFAULT_BUTTON_OPACITY,
+    DEFAULT_TOOLBAR_SCALE,
+    DEFAULT_TRANSLUCENCY,
+    MAX_TOOLBAR_SCALE,
+    MIN_TOOLBAR_SCALE,
+    SWATCH_SIZE,
+} from './tokens.js';
 
 export const TOOLS = [
     { id: 'select', name: 'Select and move', key: 'V', icon: 'select-move-symbolic.svg', hint: '' },
@@ -159,5 +167,6 @@ export function toolbarState(editor, appearance = null, primaryAction = appearan
         perpendicular: appearance?.perpendicular,
         translucency: appearance?.translucency,
         buttonOpacity: appearance?.buttonOpacity,
+        scale: appearance?.scale,
     };
 }

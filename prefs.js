@@ -3,7 +3,13 @@ import Gdk from 'gi://Gdk';
 import Gtk from 'gi://Gtk';
 import { WIDTH_RANGE, normalizeAppearance } from './src/core/editor.js';
 import { readAppearance, readToolbarAppearance } from './src/platform/appearanceSettings.js';
-import { DEFAULT_BUTTON_OPACITY, DEFAULT_TRANSLUCENCY } from './src/ui/toolbarModel.js';
+import {
+    DEFAULT_BUTTON_OPACITY,
+    DEFAULT_TOOLBAR_SCALE,
+    DEFAULT_TRANSLUCENCY,
+    MAX_TOOLBAR_SCALE,
+    MIN_TOOLBAR_SCALE,
+} from './src/ui/toolbarModel.js';
 import { createToolbarPreview } from './src/ui/toolbarPreview.js';
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
@@ -159,9 +165,9 @@ export default class MirxPreferences extends ExtensionPreferences {
             title: 'Perpendicular color bar',
             subtitle: 'Arrange the color and style controls at a right angle to the tools.',
         });
-        const addPercentSlider = (title, key, defaultValue) => {
+        const addPercentSlider = (title, key, defaultValue, min = 0, max = 100) => {
             const row = new Adw.ActionRow({ title });
-            const scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1);
+            const scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, min, max, 1);
             scale.set_size_request(180, -1);
             scale.tooltip_text = title;
             scale.set_draw_value(true);
@@ -188,6 +194,13 @@ export default class MirxPreferences extends ExtensionPreferences {
             'toolbar-button-opacity',
             DEFAULT_BUTTON_OPACITY,
         );
+        const sizeSlider = addPercentSlider(
+            'Toolbar size',
+            'toolbar-scale',
+            DEFAULT_TOOLBAR_SCALE,
+            MIN_TOOLBAR_SCALE,
+            MAX_TOOLBAR_SCALE,
+        );
 
         const sample = () => ({
             ...readToolbarAppearance(settings),
@@ -203,6 +216,7 @@ export default class MirxPreferences extends ExtensionPreferences {
             perpendicular.active = value.perpendicular;
             slider.set_value(value.translucency);
             buttonOpacitySlider.set_value(value.buttonOpacity);
+            sizeSlider.set_value(value.scale);
             preview.update(value);
         };
         update();
@@ -214,6 +228,7 @@ export default class MirxPreferences extends ExtensionPreferences {
             'toolbar-perpendicular',
             'toolbar-translucency',
             'toolbar-button-opacity',
+            'toolbar-scale',
             'enter-action',
             'default-color',
             'default-width',

@@ -11,6 +11,7 @@ import {
     GLASS_TINT,
     ICON_SIZE,
     MAX_DOT,
+    MAX_TOOLBAR_SCALE,
     SIZE_CHIP,
     SIZE_CHIP_FILL_ALPHA,
     SMALL_ICON_SIZE,
@@ -291,7 +292,14 @@ function drawPreview(cr, width, height, settings, icons) {
     const groupHeight = perpendicular
         ? Math.max(styleSize.height, mainSize.height + BAR_GAP + 60)
         : mainSize.height + BAR_GAP + styleSize.height + BAR_GAP + 60;
-    const scale = Math.min(1, Math.max(1, width - 32) / groupWidth, Math.max(1, height - 32) / groupHeight);
+    // Fit the largest size, so every step of the size slider stays visible.
+    const largest = MAX_TOOLBAR_SCALE / 100;
+    const fit = Math.min(
+        1,
+        Math.max(1, width - 32) / (groupWidth * largest),
+        Math.max(1, height - 32) / (groupHeight * largest),
+    );
+    const scale = (fit * settings.scale) / 100;
     const tx = (width - groupWidth * scale) / 2;
     const ty = (height - groupHeight * scale) / 2;
     cr.translate(tx, ty);
@@ -326,7 +334,7 @@ export function createToolbarPreview(iconDir, initial) {
     });
     const update = (value) => {
         settings = value;
-        actor.set_content_height(settings.perpendicular ? 350 : 170);
+        actor.set_content_height(settings.perpendicular ? 440 : 240);
         actor.queue_draw();
     };
     update(initial);

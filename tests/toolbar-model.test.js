@@ -118,6 +118,7 @@ test('toolbarState reflects selected annotation, fallback defaults, sizeTarget, 
         perpendicular: undefined,
         translucency: undefined,
         buttonOpacity: undefined,
+        scale: undefined,
     });
 
     // No sizeTarget falls back to fallbackWidth and sizeSensitive: false
@@ -126,6 +127,7 @@ test('toolbarState reflects selected annotation, fallback defaults, sizeTarget, 
         perpendicular: true,
         translucency: 70,
         buttonOpacity: 35,
+        scale: undefined,
         primaryAction: 'save',
     });
     assert.deepEqual(noTargetState, {
@@ -140,6 +142,7 @@ test('toolbarState reflects selected annotation, fallback defaults, sizeTarget, 
         perpendicular: true,
         translucency: 70,
         buttonOpacity: 35,
+        scale: undefined,
     });
 
     // Selected annotation supporting gradient overrides ink, size, and gradient
@@ -165,6 +168,7 @@ test('toolbarState reflects selected annotation, fallback defaults, sizeTarget, 
         perpendicular: false,
         translucency: 80,
         buttonOpacity: 28,
+        scale: undefined,
     });
 
     // Selected annotation without gradient support falls back to editor.style.gradient
