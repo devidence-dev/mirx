@@ -7,6 +7,7 @@ import {
     inside,
     intersect,
     fromPoints,
+    clamp,
     clampPoint,
     moveRect,
     resizeRect,
@@ -102,8 +103,8 @@ export class Editor {
         return this.history.snapshot(this.annotations);
     }
 
-    _commit(before) {
-        this.history.commit(before, this.annotations);
+    _commit(before, options) {
+        this.history.commit(before, this.annotations, options);
     }
 
     _measure(annotation) {
@@ -223,6 +224,21 @@ export class Editor {
         this._editWidth(style.width, selected, patch);
         this._commit(before);
         if (Object.keys(patch).length) this.onPreferenceChange(patch);
+    }
+
+    scrollWidth(steps) {
+        if (!Number.isInteger(steps) || steps === 0) return false;
+        const selected = this._selected();
+        if (!selected) return false;
+        const current = validWidth(selected.width) ? selected.width : this.style.width;
+        const next = clamp(current + steps, WIDTH_RANGE.min, WIDTH_RANGE.max);
+        if (next === current) return false;
+        const before = this._snapshot();
+        const patch = {};
+        this._editWidth(next, selected, patch);
+        this._commit(before, { coalesceKey: `width:${selected.id}` });
+        if (Object.keys(patch).length) this.onPreferenceChange(patch);
+        return true;
     }
 
     selectMonitor(point) {

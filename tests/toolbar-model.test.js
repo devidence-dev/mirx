@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Editor } from '../src/core/editor.js';
 import {
     DEFAULT_BUTTON_OPACITY,
     DEFAULT_TRANSLUCENCY,
@@ -176,4 +177,24 @@ test('toolbarState reflects selected annotation, fallback defaults, sizeTarget, 
         annotations: [{ id: 8, type: 'text', color: '#ffffff', width: 16, gradient: false }],
     };
     assert.equal(toolbarState(textSelected).gradient, true);
+});
+
+test('toolbarState reflects the selected annotation width after scrollWidth', () => {
+    const editor = new Editor({ monitors: [{ x: 0, y: 0, width: 800, height: 600 }], width: 5 });
+    editor.selectMonitor({ x: 100, y: 100 });
+    editor.setTool('marker');
+    editor.pointerDown({ x: 200, y: 200 });
+    editor.pointerUp({ x: 200, y: 200 });
+    editor.setTool('select');
+    editor.pointerDown({ x: 200, y: 200 });
+    editor.pointerUp({ x: 200, y: 200 });
+    assert.equal(toolbarState(editor).size, 5);
+
+    assert.equal(editor.scrollWidth(1), true);
+    assert.equal(toolbarState(editor).size, 6);
+    assert.equal(toolbarState(editor).canUndo, true);
+
+    assert.equal(editor.scrollWidth(-2), true);
+    assert.equal(toolbarState(editor).size, 4);
+    assert.equal(toolbarState(editor).canUndo, true);
 });

@@ -227,3 +227,26 @@ Pending checks in a real GNOME Shell 50 / Wayland session:
 - [ ] Start a slow copy, disable and enable the extension, and copy a second screenshot; verify clipboard delivery cannot revert to the older capture.
 
 API signatures for the new asynchronous output calls were checked against the official Gio and GdkPixbuf documentation linked in `openspec/changes/resolve-audit-findings/design.md`. Direct GJS execution was unavailable in this environment.
+
+## Selected annotation scroll width (pending; requires GNOME Shell 50 / Wayland)
+
+Automated Node tests cover the editor API, history coalescing, smooth-scroll accumulation, and overlay event routing; they do not prove real hardware or Wayland event delivery. Verified GNOME Shell 50 GIR declarations:
+
+| API                   | Declaration                                          |
+| --------------------- | ---------------------------------------------------- |
+| Event flags           | `.gir/Clutter-18.gir:7053` (`get_flags`)             |
+| Smooth scroll delta   | `.gir/Clutter-18.gir:7222` (`get_scroll_delta`)      |
+| Scroll direction      | `.gir/Clutter-18.gir:7235` (`get_scroll_direction`)  |
+| Pointer-emulated flag | `.gir/Clutter-18.gir:7378` (`FLAG_POINTER_EMULATED`) |
+
+Pending checks:
+
+- [ ] Physical mouse wheel: with an annotation selected under `V` and while Ctrl is held with a drawing tool active, confirm one notch equals one width step (not two); confirm width stops at 1 px and 30 px with no extra undo entry.
+- [ ] Touchpad smooth scroll: confirm smooth vertical movement produces whole width steps without losing small increments, horizontal scroll does nothing, and switching selections discards any leftover partial movement.
+- [ ] Toolbar hover and sync: confirm scrolling over the toolbar (including its size control) does not change the selected annotation's width, while the toolbar size display follows wheel adjustments and its minus/plus controls continue to work.
+- [ ] Undo coalescing: confirm a multi-notch scroll run undoes and redoes as a single action, returning to the starting width leaves no undo entry, and another edit or undo starts a new scroll action.
+- [ ] Next-capture style memory across scales: confirm the width set by mouse wheel is restored on the next capture at 100%, 200%, and a fractional display scale.
+
+2026-12-22, `LPX1`, GNOME Shell 50.1 / Wayland, isolated headless shell (1280x800, 100%) with input injected through `org.gnome.Mutter.RemoteDesktop`: one discrete notch gave one step (the paired smooth event carries `FLAG_POINTER_EMULATED`), smooth vertical deltas accumulated into whole steps, horizontal scroll, scroll over the toolbar and scroll with nothing selected changed nothing, Ctrl-select worked, limits held at 1 and 30, undo/redo coalesced, the next capture restored the width, and no JS errors were logged. Physical wheel, touchpad, 200% and fractional scale stay pending.
+
+2026-12-22: the owner installed this build on `LPX1` and reported that it behaves correctly in the real session. They also confirmed the other display scales.
