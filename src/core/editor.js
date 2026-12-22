@@ -383,17 +383,17 @@ export class Editor {
     }
 
     _selectedHandleAt(selected, point) {
-        if (selected.type !== 'arrow') return handleAt(annotationRect(selected), point) ?? null;
+        if (selected.type !== 'arrow') return handleAt(annotationRect(selected), point);
         const { midpoint } = arrowGeometry(selected);
         // Endpoint precedence for exact distance ties.
         const candidates = [
-            ['start', startOf(selected)],
-            ['end', endOf(selected)],
-            ['bend', midpoint],
+            { id: 'start', center: startOf(selected) },
+            { id: 'end', center: endOf(selected) },
+            { id: 'bend', center: midpoint },
         ];
         let best = null;
         let bestDistance = Infinity;
-        for (const [id, center] of candidates) {
+        for (const { id, center } of candidates) {
             const d = distance(point, center);
             if (d <= HANDLE_HIT && d < bestDistance) {
                 best = id;

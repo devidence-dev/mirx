@@ -8,7 +8,7 @@ export const SWATCH_SIZE = 30;
 export const SIZE_CHIP = Object.freeze({
     width: 76,
     height: 32,
-    verticalWidth: 46,
+    verticalWidth: 40,
     verticalHeight: 80,
 });
 export const SIZE_CHIP_FILL_ALPHA = 0.34;

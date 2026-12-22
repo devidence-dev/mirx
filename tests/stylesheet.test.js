@@ -123,7 +123,7 @@ test('active tool and primary pill use light glass styling with white foreground
 test('vertical glass separators turn across the bar and the width indicator becomes a narrow stacked chip', () => {
     assert.match(rule('mirx-glass-vertical'), /padding:\s*10px 8px/);
     assert.match(rule('mirx-separator-vertical'), /width:\s*24px;\s*height:\s*1px/);
-    assert.match(rule('mirx-size-vertical'), /width:\s*46px;\s*height:\s*80px/);
+    assert.match(rule('mirx-size-vertical'), /width:\s*40px;\s*height:\s*80px/);
     assert.match(rule('mirx-size-label-vertical'), /min-width:\s*0/);
 });
 
