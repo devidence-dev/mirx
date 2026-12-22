@@ -1,11 +1,6 @@
 /** Logical stage units; strips are local to the monitor origin. No GNOME imports. */
-import { clamp } from '../core/geometry.js';
+import { clamp, monitorScale } from '../core/geometry.js';
 const CROSS_UNITS = 21; // maximum logical span of the core, including its centre pixel
-
-// Same precedence as the magnifier.
-export function guideScale(monitor, textureScale) {
-    return monitor.scale ?? monitor.scaleFactor ?? textureScale;
-}
 
 /**
  * Two full-length strips (1 px core plus a 1 px outline on each side) centred on the source pixel
@@ -13,7 +8,7 @@ export function guideScale(monitor, textureScale) {
  * Sizes are logical; core is in physical pixels across the strip.
  */
 export function alignmentGuideGeometry(point, monitor, textureScale) {
-    const scale = guideScale(monitor, textureScale);
+    const scale = monitorScale(monitor, textureScale);
     const length = { x: monitor.width * scale, y: monitor.height * scale };
     const axis = (key) => {
         const centre = (Math.floor(point[key] * textureScale) + 0.5) / textureScale;

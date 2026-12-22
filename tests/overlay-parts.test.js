@@ -12,6 +12,7 @@ import vm from 'node:vm';
 import { ExportController } from '../src/ui/exportController.js';
 import { isCtrlKey, resolveKey } from '../src/ui/keyboardShortcuts.js';
 import { TextEditSession } from '../src/ui/textEditSession.js';
+import { SelectionFrame } from '../src/ui/selectionFrame.js';
 
 const source = `${readFileSync(new URL('../src/ui/overlay.js', import.meta.url), 'utf8')
     .replace(/^import [^;]*;\n/gm, '')
@@ -101,6 +102,7 @@ function createFixture() {
     };
 
     const Overlay = vm.runInNewContext(source, {
+        SelectionFrame,
         St,
         Clutter,
         Main,

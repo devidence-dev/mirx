@@ -215,6 +215,11 @@ export function markerRadius(width) {
     return Math.max(10, 4 * width);
 }
 
+// Monitor scale from capture; the fallback applies when no monitor is known.
+export function monitorScale(monitor, fallback) {
+    return monitor?.scale ?? fallback;
+}
+
 // Nearest physical-pixel boundary, in logical units.
 export function snapToGrid(value, scale) {
     return Math.round(value * scale) / scale;

@@ -4,7 +4,8 @@ import GObject from 'gi://GObject';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
-import { setUniforms, textureUniforms } from './annotationActors.js';
+import { monitorScale } from '../core/geometry.js';
+import { setUniforms, textureUniforms } from './effects.js';
 import { MASK_CODE, MASK_DECLARATIONS } from './shaders.js';
 
 const SIZE = 144;
@@ -84,7 +85,7 @@ export class Magnifier {
         x = Math.max(monitor.x, Math.min(x, monitor.x + monitor.width - width));
         y = Math.max(monitor.y, Math.min(y, monitor.y + monitor.height - height));
         this.actor.set_position(x, y);
-        const scale = monitor.scale ?? monitor.scaleFactor ?? this._scale;
+        const scale = monitorScale(monitor, this._scale);
         const snap = (value, origin, monitorOrigin) =>
             (Math.round((origin + value * actorScale - monitorOrigin) * scale) / scale + monitorOrigin - origin) /
             actorScale;

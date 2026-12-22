@@ -1,5 +1,5 @@
-import { arrowCurveBounds, arrowGeometry, handles } from '../core/geometry.js';
-import { annotationRect } from '../core/editor.js';
+import { arrowGeometry, handles } from '../core/geometry.js';
+import { annotationRect, typeFacts } from '../core/annotationTypes.js';
 
 export function decorationRect(editor) {
     return editor.selection ?? (editor.draft?.type ? null : editor.draft) ?? editor.hover;
@@ -74,8 +74,9 @@ export class DecorationActors {
     }
 
     _updateBox(annotation, rect) {
-        const ring = annotation.type === 'marker' ? 4 : 0;
-        const base = annotation.type === 'arrow' ? arrowCurveBounds(annotation) : rect;
+        const facts = typeFacts(annotation.type);
+        const ring = facts.ring;
+        const base = facts.box(annotation, rect);
         const bounds = {
             x: base.x - ring,
             y: base.y - ring,
@@ -130,9 +131,10 @@ export class DecorationActors {
             return;
         }
         const rect = annotationRect(annotation);
+        const facts = typeFacts(annotation.type);
         this._updateBox(annotation, rect);
         let points = [];
-        if (annotation.type === 'arrow') {
+        if (facts.endpoints) {
             points = [
                 { x: annotation.x1, y: annotation.y1 },
                 { x: annotation.x2, y: annotation.y2 },
@@ -141,7 +143,7 @@ export class DecorationActors {
         } else {
             this._bendHandle.hide();
             this._bendHint.hide();
-            if (!['text', 'marker'].includes(annotation.type)) points = handles(rect);
+            if (facts.resizable) points = handles(rect);
         }
         this._handles.forEach((handle, i) => {
             if (points[i]) {

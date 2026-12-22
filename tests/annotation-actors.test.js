@@ -16,6 +16,7 @@ import {
     pixelateUniforms,
     rectangleGeometry,
 } from '../src/rendering/actorGeometry.js';
+import { setUniforms, textureUniforms } from '../src/ui/effects.js';
 import * as shaders from '../src/ui/shaders.js';
 import {
     ARROW_CODE,
@@ -26,12 +27,13 @@ import {
     GRADIENT_RECOLOR_DECLARATIONS,
 } from '../src/ui/shaders.js';
 import { Editor, markerNumbers } from '../src/core/editor.js';
-import { rectAt, markerRadius, physicalRect, snapToGrid } from '../src/core/geometry.js';
+import { monitorScale, rectAt, markerRadius, physicalRect, snapToGrid } from '../src/core/geometry.js';
 import { toolbarState } from '../src/ui/toolbarModel.js';
 import { cursorFor } from '../src/ui/cursorModel.js';
 import { ExportController } from '../src/ui/exportController.js';
 import { isCtrlKey, resolveKey } from '../src/ui/keyboardShortcuts.js';
 import { TextEditSession } from '../src/ui/textEditSession.js';
+import { SelectionFrame } from '../src/ui/selectionFrame.js';
 
 class Actor {
     constructor(properties = {}) {
@@ -215,11 +217,14 @@ const AnnotationActors = vm.runInNewContext(source, {
     markerDisc,
     markerLabel,
     markerRadius,
+    monitorScale,
     rectAt,
     markerNumbers,
     contrastColor,
     gradientShades,
     gradientUniforms,
+    setUniforms,
+    textureUniforms,
 });
 const selection = { x: 10, y: 20, width: 200, height: 100 };
 const item = (id, type) => ({
@@ -399,6 +404,7 @@ test('rectangle pointer motions update only draft geometry and repaint no legacy
         .replace(/^import [^;]*;\n/gm, '')
         .replace('export class Overlay', 'class Overlay')}\nthis.Overlay = Overlay;`;
     const Overlay = vm.runInNewContext(overlaySource, {
+        SelectionFrame,
         Clutter: { CursorType: { TEXT: 1, CROSSHAIR: 2, DEFAULT: 3 }, PickMode: { REACTIVE: 1 }, EVENT_STOP: 1 },
         global: { stage: { get_actor_at_pos: () => null, get_event_actor: () => null } },
         cursorFor,
@@ -419,6 +425,7 @@ test('rectangle pointer motions update only draft geometry and repaint no legacy
     const committed = create(),
         draft = create();
     Object.assign(view, {
+        _textSession: { current: null },
         editor,
         perfLog: () => false,
         _busy: false,
@@ -435,16 +442,10 @@ test('rectangle pointer motions update only draft geometry and repaint no legacy
             placeFor() {},
         },
         enterAction: () => 'copy',
-        _dimensions: {
-            show() {},
-            get_preferred_width: () => [0, 1],
-            get_preferred_height: () => [0, 1],
-            set_position() {},
-        },
+        _selection: { update() {}, showDimensions() {}, shades: [], actors: [] },
         _hint: { hide() {} },
         _magnifier: { update() {} },
         _guides: { update() {} },
-        _updateDecorations() {},
         _annotations: committed,
         _draft: draft,
         _annotationDecorations: { update() {} },

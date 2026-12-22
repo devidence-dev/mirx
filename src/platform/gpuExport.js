@@ -4,11 +4,11 @@ import Mtk from 'gi://Mtk';
 import Shell from 'gi://Shell';
 
 import { ImageOutput } from './imageOutput.js';
-import { alignedPaintRect, physicalRect } from '../core/geometry.js';
+import { alignedPaintRect, monitorScale, physicalRect } from '../core/geometry.js';
 
 export class GpuImageOutput extends ImageOutput {
-    async render(snapshot, selection, _annotations, monitor, operation = {}) {
-        const scale = monitor?.scale ?? monitor?.scaleFactor ?? snapshot.scale ?? 1;
+    async render(snapshot, selection, monitor, operation = {}) {
+        const scale = monitorScale(monitor, snapshot.scale ?? 1);
         const physical = physicalRect(selection, scale);
         const width = physical.width,
             height = physical.height;

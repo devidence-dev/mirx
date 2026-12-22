@@ -4,7 +4,6 @@ import {
     handles,
     arrowBend,
     arrowGeometry,
-    arrowHit,
     inside,
     intersect,
     fromPoints,
@@ -12,15 +11,13 @@ import {
     moveRect,
     resizeRect,
     handleAt,
-    markerRadius,
     HANDLE_HIT,
 } from './geometry.js';
+import { annotationHit, distance, endOf, startOf } from './hit.js';
+import { annotationRect, hasVisibleGeometry, supportsGradient, typeFacts } from './annotationTypes.js';
 import { CommandHistory } from './history.js';
 import { COLORS } from './palette.js';
 
-const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-const startOf = (annotation) => ({ x: annotation.x1, y: annotation.y1 });
-const endOf = (annotation) => ({ x: annotation.x2, y: annotation.y2 });
 const DRAG_THRESHOLD = 5;
 export const ARROW_BEND_SNAP = 4;
 export const DRAWING_TOOLS = ['arrow', 'rectangle', 'circle', 'marker', 'highlighter', 'pixelate', 'text'];
@@ -40,18 +37,6 @@ export function normalizeAppearance({ color, width, gradient, toolWidths } = {})
     };
 }
 
-export function supportsGradient(type) {
-    return ['arrow', 'rectangle', 'circle', 'marker'].includes(type);
-}
-
-export function annotationRect(annotation) {
-    if (annotation.type === 'marker') {
-        const r = markerRadius(annotation.width);
-        return { x: annotation.x1 - r, y: annotation.y1 - r, width: 2 * r, height: 2 * r };
-    }
-    return fromPoints(startOf(annotation), endOf(annotation));
-}
-
 // Labels are derived from array order, so delete, undo and redo need no renumbering.
 export function markerNumbers(annotations) {
     const numbers = new Map();
@@ -60,89 +45,9 @@ export function markerNumbers(annotations) {
     return numbers;
 }
 
-// Closest point on an ellipse, using the same monotone root as the ellipse shader.
-function ellipseDistance(x, y, rx, ry) {
-    x = Math.abs(x);
-    y = Math.abs(y);
-    if (rx < ry) {
-        [rx, ry] = [ry, rx];
-        [x, y] = [y, x];
-    }
-    const rx2 = rx * rx;
-    const ry2 = ry * ry;
-    if (y === 0) {
-        const gap = rx2 - ry2;
-        if (rx * x >= gap) return Math.abs(x - rx);
-        const closestX = (rx2 * x) / gap;
-        return Math.hypot(x - closestX, ry * Math.sqrt(Math.max(0, 1 - (closestX * closestX) / rx2)));
-    }
-    let lo = ry * y - ry2;
-    let hi = Math.hypot(rx * x, ry * y);
-    for (let i = 0; i < 48; i++) {
-        const t = (lo + hi) / 2;
-        if (t === lo || t === hi) break;
-        const qx = (rx * x) / (t + rx2);
-        const qy = (ry * y) / (t + ry2);
-        if (qx * qx + qy * qy > 1) lo = t;
-        else hi = t;
-    }
-    const t = hi;
-    return Math.hypot(x - (rx2 * x) / (t + rx2), y - (ry2 * y) / (t + ry2));
-}
-
-function hasVisibleGeometry(annotation) {
-    if (annotation.type === 'arrow') return annotation.x1 !== annotation.x2 || annotation.y1 !== annotation.y2;
-    const { width, height } = annotationRect(annotation);
-    return width > 0 && height > 0;
-}
-
 function draggedHandle(rect, handle, start, point) {
     const origin = handles(rect).find((h) => h.id === handle);
     return { x: origin.x + point.x - start.x, y: origin.y + point.y - start.y };
-}
-
-export function annotationHit(annotation, point) {
-    const rect = annotationRect(annotation);
-    const tolerance = Math.max(5, annotation.width / 2 + 2);
-    switch (annotation.type) {
-        case 'arrow':
-            return arrowHit(annotation, point, tolerance);
-        case 'pixelate':
-        case 'highlighter':
-        case 'text':
-            return contains(rect, point);
-        case 'rectangle': {
-            const outer = {
-                x: rect.x - tolerance,
-                y: rect.y - tolerance,
-                width: rect.width + 2 * tolerance,
-                height: rect.height + 2 * tolerance,
-            };
-            const inner = {
-                x: rect.x + tolerance,
-                y: rect.y + tolerance,
-                width: Math.max(0, rect.width - 2 * tolerance),
-                height: Math.max(0, rect.height - 2 * tolerance),
-            };
-            return (
-                contains(outer, point) &&
-                (rect.width <= 2 * tolerance || rect.height <= 2 * tolerance || !contains(inner, point))
-            );
-        }
-        case 'circle': {
-            const rx = rect.width / 2,
-                ry = rect.height / 2;
-            if (!rx || !ry) return false;
-            const x = point.x - rect.x - rx;
-            const y = point.y - rect.y - ry;
-            if (Math.abs(x) > rx + tolerance || Math.abs(y) > ry + tolerance) return false;
-            return ellipseDistance(x, y, rx, ry) <= tolerance;
-        }
-        case 'marker':
-            return distance(point, startOf(annotation)) <= markerRadius(annotation.width);
-        default:
-            return false;
-    }
 }
 
 function estimateText({ text, width }) {
@@ -233,7 +138,7 @@ export class Editor {
         if (!this.selecting && this.tool === null) return this._hitIdle(point, selectionHandle);
         if (!this.selecting) return this._hitDrawing(point, selectionHandle);
         const selected = this._selected();
-        if (selected && !['text', 'marker'].includes(selected.type)) {
+        if (selected && typeFacts(selected.type).resizable) {
             const handle = this._selectedHandleAt(selected, point);
             if (handle) return { kind: 'annotation-handle', handle };
         }
@@ -383,7 +288,7 @@ export class Editor {
     }
 
     _selectedHandleAt(selected, point) {
-        if (selected.type !== 'arrow') return handleAt(annotationRect(selected), point);
+        if (!typeFacts(selected.type).endpoints) return handleAt(annotationRect(selected), point);
         const { midpoint } = arrowGeometry(selected);
         // Endpoint precedence for exact distance ties.
         const candidates = [

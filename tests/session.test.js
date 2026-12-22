@@ -200,9 +200,8 @@ test('settings are read after capture and again when saving', async () => {
     f.setConfig(latest);
     assert.equal(view.enterAction(), 'copy');
     await view.onExport('save');
-    assert.equal(f.calls[0].args[4], latest);
+    assert.equal(f.calls[0].args[3], latest);
     assert.equal(f.calls[0].args[1], view.editor.selection);
-    assert.equal(f.calls[0].args[2], view.editor.annotations);
 });
 
 test('stale failures do not disturb a newer session', async () => {
@@ -238,7 +237,7 @@ test('output cancellation follows the session generation', async () => {
     const output = deferred();
     f.setOutput(() => output.promise);
     const exporting = view.onExport('copy');
-    const operation = f.calls[0].args[4];
+    const operation = f.calls[0].args[3];
     assert.equal(operation.isCancelled(), false);
     view.onCancel();
     assert.equal(operation.isCancelled(), true);
@@ -299,7 +298,7 @@ test('export uses the view content without preparing pixel data', async () => {
     await view.onExport('copy');
     assert.equal(f.calls.length, 1);
     assert.equal(
-        f.calls[0].args[4].withExportContent(() => 'painted'),
+        f.calls[0].args[3].withExportContent(() => 'painted'),
         'painted',
     );
 });
@@ -313,8 +312,8 @@ test('export forwards the completion callback to the output port', async () => {
         completed = true;
     };
     await view.onExport('copy', onComplete);
-    assert.equal(f.calls[0].args[4].onComplete, onComplete);
-    f.calls[0].args[4].onComplete();
+    assert.equal(f.calls[0].args[3].onComplete, onComplete);
+    f.calls[0].args[3].onComplete();
     assert.equal(completed, true);
 });
 
@@ -411,7 +410,7 @@ test('overlay closes when the output holds the pixels and delivery still complet
         const output = deferred();
         f.setOutput(() => output.promise);
         const exporting = view.onExport('copy');
-        const operation = f.calls[0].args[4];
+        const operation = f.calls[0].args[3];
         operation.onCaptured();
         assert.equal(view.destroys, 1);
         assert.equal(operation.isCancelled(), false);
@@ -436,7 +435,7 @@ test('disable cancels an uncaptured export but allows captured delivery to finis
             const output = deferred();
             f.setOutput(() => output.promise);
             const exporting = view.onExport('copy');
-            const operation = f.calls[0].args[4];
+            const operation = f.calls[0].args[3];
             if (captured) operation.onCaptured();
             f.session.destroy();
             assert.equal(operation.isCancelled(), !captured);
@@ -460,18 +459,18 @@ test('a newer copy cancels an older copy but never a save', async () => {
     const output = deferred();
     f.setOutput(() => output.promise);
     const copying = first.onExport('copy');
-    const older = f.calls[0].args[4];
+    const older = f.calls[0].args[3];
     older.onCaptured();
     const second = await f.open();
     select(second);
     const saving = second.onExport('save');
-    const save = f.calls[1].args[5];
+    const save = f.calls[1].args[4];
     save.onCaptured();
     assert.equal(older.isCancelled(), false);
     const third = await f.open();
     select(third);
     const newer = third.onExport('copy');
-    const latest = f.calls[2].args[4];
+    const latest = f.calls[2].args[3];
     assert.equal(older.isCancelled(), true);
     assert.equal(latest.isCancelled(), false);
     assert.equal(save.isCancelled(), false);
@@ -486,7 +485,7 @@ test('an older copy failing after a newer copy starts does not report a stale er
     const oldOutput = deferred();
     f.setOutput(() => oldOutput.promise);
     const oldCopy = first.onExport('copy');
-    f.calls[0].args[4].onCaptured();
+    f.calls[0].args[3].onCaptured();
     const second = await f.open();
     select(second);
     f.setOutput(() => Promise.resolve());
@@ -503,7 +502,7 @@ test('a cancelled export ignores a late capture announcement', async () => {
     const output = deferred();
     f.setOutput(() => output.promise);
     const exporting = view.onExport('copy');
-    const operation = f.calls[0].args[4];
+    const operation = f.calls[0].args[3];
     view.onCancel();
     operation.onCaptured();
     assert.equal(operation.isCancelled(), true);
@@ -520,7 +519,7 @@ test('session reports open and export phase timings through the injected timer',
         createView: (args) =>
             (view = { ...args, open() {}, destroy() {}, setBusy() {}, withExportContent: (f) => f() }),
         output: {
-            copy: async (_s, _sel, _a, _m, operation) => {
+            copy: async (_s, _sel, _m, operation) => {
                 operation.onCaptured();
             },
         },
@@ -543,7 +542,7 @@ test('new copy supersedes captured copies from a previous extension instance', a
     const pending = deferred();
     old.setOutput(() => pending.promise);
     const copying = first.onExport('copy');
-    const operation = old.calls[0].args[4];
+    const operation = old.calls[0].args[3];
     operation.onCaptured();
     old.session.destroy();
     assert.equal(operation.isCancelled(), false);

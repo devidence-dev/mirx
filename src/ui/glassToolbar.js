@@ -15,7 +15,8 @@ import {
     MAX_DOT,
     SWATCH_SIZE,
 } from './tokens.js';
-import { COLORS, TOOLS, buttonFill, toolbarLayout, tooltipText } from './toolbarModel.js';
+import { toolbarLayout } from './toolbarLayout.js';
+import { COLORS, STYLE_BAR, TOP_BAR, buttonFill, tooltipText } from './toolbarModel.js';
 import { applyToolbarScale } from './toolbarTheme.js';
 
 export const GlassToolbar = GObject.registerClass(
@@ -53,80 +54,12 @@ export const GlassToolbar = GObject.registerClass(
             this._inks = new Map();
             this._animationsEnabled = () => this._settings.enable_animations;
             const top = this._bar();
-            for (const tool of TOOLS) {
-                const button = this._button(
-                    'tool',
-                    tool.icon,
-                    tool.name,
-                    tooltipText(tool.name, tool.key, tool.hint),
-                    'above',
-                );
-                button.connect('clicked', () => this.emit('tool-changed', tool.id));
-                this._tools.set(tool.id, button);
-                top.add_child(button);
-            }
-            this._undo = this._action('undo', 'Undo', 'Ctrl+Z');
-            this._redo = this._action('redo', 'Redo', 'Ctrl+Shift+Z');
-            top.add_child(this._separator());
-            top.add_child(this._undo);
-            top.add_child(this._redo);
-            top.add_child(this._separator());
-            this._copyIcon = this._exportButton('copy', false);
-            this._saveIcon = this._exportButton('save', false);
-            this._copyPill = this._exportButton('copy', true);
-            this._savePill = this._exportButton('save', true);
-            top.add_child(this._copyIcon);
-            top.add_child(this._saveIcon);
-            top.add_child(this._action('close', 'Cancel', 'Esc'));
-            top.add_child(this._copyPill);
-            top.add_child(this._savePill);
-
+            for (const item of TOP_BAR) top.add_child(this._topItem(item));
             const bottom = this._bar();
             this._styleBar = bottom;
             this._styleSide = () => this._styleSideName;
-            for (const [hex, name] of COLORS) {
-                const id = name.toLowerCase();
-                const button = this._registerButton(
-                    new GlassButton({
-                        variant: 'swatch',
-                        styleClass: `mirx-swatch mirx-swatch-${id}`,
-                        child: new St.Widget({
-                            style_class: `mirx-dot mirx-dot-${id}`,
-                            x_expand: true,
-                            y_expand: true,
-                        }),
-                        name,
-                        tip: name,
-                        side: this._styleSide,
-                        tooltip: this._tooltip,
-                        animationsEnabled: this._animationsEnabled,
-                        x_align: Clutter.ActorAlign.CENTER,
-                        y_align: Clutter.ActorAlign.CENTER,
-                    }),
-                );
-                button.connect('clicked', () => this.emit('ink-changed', hex));
-                this._inks.set(hex, button);
-                bottom.add_child(button);
-            }
-            this._minus = this._button(
-                'step',
-                'minus-symbolic.svg',
-                'Decrease width',
-                'Decrease width',
-                this._styleSide,
-            );
-            this._plus = this._button('step', 'plus-symbolic.svg', 'Increase width', 'Increase width', this._styleSide);
-            this._minus.connect('clicked', () => this._changeSize(-1));
-            this._plus.connect('clicked', () => this._changeSize(1));
-            this._gradient = this._button('toggle', 'gradient-symbolic.svg', 'Gradient', 'Gradient', this._styleSide);
-            this._gradient.connect('clicked', () => this.emit('gradient-changed', !this._gradient.checked));
-            this._styleSeparators = [this._separator(), this._separator()];
-            bottom.add_child(this._styleSeparators[0]);
-            bottom.add_child(this._minus);
-            bottom.add_child(this._sizeIndicator());
-            bottom.add_child(this._plus);
-            bottom.add_child(this._styleSeparators[1]);
-            bottom.add_child(this._gradient);
+            this._styleSeparators = [];
+            for (const item of STYLE_BAR) bottom.add_child(this._styleItem(item));
 
             this._surfaces = [top, bottom].map((bar) => {
                 const surface = new GlassSurface(bar, capture);
@@ -389,6 +322,100 @@ export const GlassToolbar = GObject.registerClass(
             });
         }
 
+        _topItem(item) {
+            switch (item.type) {
+                case 'tool': {
+                    const { tool } = item;
+                    const button = this._button(
+                        'tool',
+                        tool.icon,
+                        tool.name,
+                        tooltipText(tool.name, tool.key, tool.hint),
+                        'above',
+                    );
+                    button.connect('clicked', () => this.emit('tool-changed', tool.id));
+                    this._tools.set(tool.id, button);
+                    return button;
+                }
+                case 'separator':
+                    return this._separator();
+                case 'action': {
+                    const button = this._action(item.id, item.name, item.shortcut);
+                    this[`_${item.id}`] = button;
+                    return button;
+                }
+                case 'export': {
+                    const button = this._exportButton(item);
+                    this[`_${item.action}${item.pill ? 'Pill' : 'Icon'}`] = button;
+                    return button;
+                }
+                default:
+                    throw new Error(`Unknown top bar item: ${item.type}`);
+            }
+        }
+
+        _styleItem(item) {
+            switch (item.type) {
+                case 'swatch': {
+                    const id = item.name.toLowerCase();
+                    const button = this._registerButton(
+                        new GlassButton({
+                            variant: 'swatch',
+                            styleClass: `mirx-swatch mirx-swatch-${id}`,
+                            child: new St.Widget({
+                                style_class: `mirx-dot mirx-dot-${id}`,
+                                x_expand: true,
+                                y_expand: true,
+                            }),
+                            name: item.name,
+                            tip: item.name,
+                            side: this._styleSide,
+                            tooltip: this._tooltip,
+                            animationsEnabled: this._animationsEnabled,
+                            x_align: Clutter.ActorAlign.CENTER,
+                            y_align: Clutter.ActorAlign.CENTER,
+                        }),
+                    );
+                    button.connect('clicked', () => this.emit('ink-changed', item.hex));
+                    this._inks.set(item.hex, button);
+                    return button;
+                }
+                case 'separator': {
+                    const separator = this._separator();
+                    this._styleSeparators.push(separator);
+                    return separator;
+                }
+                case 'step': {
+                    const button = this._button(
+                        'step',
+                        `${item.icon}-symbolic.svg`,
+                        item.name,
+                        item.name,
+                        this._styleSide,
+                    );
+                    button.connect('clicked', () => this._changeSize(item.direction));
+                    this[`_${item.icon}`] = button;
+                    return button;
+                }
+                case 'size':
+                    return this._sizeIndicator();
+                case 'gradient': {
+                    const button = this._button(
+                        'toggle',
+                        'gradient-symbolic.svg',
+                        item.name,
+                        item.name,
+                        this._styleSide,
+                    );
+                    button.connect('clicked', () => this.emit('gradient-changed', !this._gradient.checked));
+                    this._gradient = button;
+                    return button;
+                }
+                default:
+                    throw new Error(`Unknown style bar item: ${item.type}`);
+            }
+        }
+
         _button(variant, file, name, tip, side) {
             return this._registerButton(
                 new GlassButton({
@@ -412,9 +439,7 @@ export const GlassToolbar = GObject.registerClass(
             return button;
         }
 
-        _exportButton(action, pill) {
-            const name = action === 'copy' ? 'Copy' : 'Save';
-            const shortcut = action === 'copy' ? 'Ctrl+C' : 'Ctrl+S';
+        _exportButton({ action, name, shortcut, pill }) {
             const tip = () => tooltipText(name, `${shortcut}${this._primaryAction === action ? ', Enter' : ''}`);
             const file = `${action}-symbolic.svg`;
             let button;

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
-import { alignedPaintRect, physicalRect } from '../src/core/geometry.js';
+import { alignedPaintRect, monitorScale, physicalRect } from '../src/core/geometry.js';
 
 // Model asynchronous bindings, including errors delivered by the finish method.
 function complete(callback, run) {
@@ -88,6 +88,7 @@ async function load({ deferComposite = false } = {}) {
     });
     const context = {
         alignedPaintRect,
+        monitorScale,
         physicalRect,
         global: {
             stage: {
@@ -152,7 +153,7 @@ const operation = { withExportContent: (callback) => callback() };
 
 test('GPU copy paints on the physical grid and reuses the compositor PNG', async () => {
     const { Output, events, bytes } = await load();
-    await new Output({ notify: () => events.push('notify') }).copy(snapshot, selection, [], monitor, {
+    await new Output({ notify: () => events.push('notify') }).copy(snapshot, selection, monitor, {
         onComplete: () => events.push('complete'),
         withExportContent(callback) {
             events.push('hide');
@@ -190,7 +191,7 @@ test('export profiling separates paint, synchronous readback setup, PNG wait and
             args.at(-1)(null, 'result');
         });
     };
-    await new Output({ perfLog: () => true }).copy(snapshot, selection, [], monitor, operation);
+    await new Output({ perfLog: () => true }).copy(snapshot, selection, monitor, operation);
     const timings = events.filter((event) => event[0] === 'perf').map((event) => event[1]);
     assert.deepEqual(timings, [
         `mirx-perf export-paint ms=1 pixels=800x533 scale=${monitor.scale}`,
@@ -209,7 +210,6 @@ test('file export profiling identifies PNG write versus JPEG encoding and write'
         await new Output({ perfLog: () => true }).save(
             snapshot,
             selection,
-            [],
             monitor,
             { folder: '/screenshots', format },
             operation,
@@ -231,7 +231,6 @@ test('PNG save writes the compositor bytes and JPG encodes the pixbuf', async ()
         await new Output({ notify: () => events.push('notify') }).save(
             snapshot,
             selection,
-            [],
             monitor,
             { folder: '/screenshots', format },
             { ...operation, onComplete: () => events.push('complete') },
@@ -270,7 +269,6 @@ test('save errors propagate and remove the partial file', async () => {
         new Output().save(
             snapshot,
             selection,
-            [],
             monitor,
             { folder: '/screenshots' },
             { ...operation, onComplete: () => events.push('complete') },
@@ -300,7 +298,6 @@ test('save reserves the file before capture and preserves the editor on creation
         new Output().save(
             snapshot,
             selection,
-            [],
             monitor,
             { folder: '/readonly' },
             {
@@ -327,7 +324,6 @@ test('save removes its reserved file when rendering fails or is cancelled', asyn
         const saving = new Output().save(
             snapshot,
             selection,
-            [],
             monitor,
             { folder: '/screenshots' },
             {
@@ -347,7 +343,7 @@ test('save removes its reserved file when rendering fails or is cancelled', asyn
 
 test('cancellation avoids clipboard writes and stage failure restores visibility', async () => {
     const first = await load();
-    await new first.Output().copy(snapshot, selection, [], monitor, { ...operation, isCancelled: () => true });
+    await new first.Output().copy(snapshot, selection, monitor, { ...operation, isCancelled: () => true });
     assert.equal(
         first.events.some((e) => Array.isArray(e) && e[0] === 'clipboard'),
         false,
@@ -358,7 +354,7 @@ test('cancellation avoids clipboard writes and stage failure restores visibility
         throw new Error('paint failed');
     };
     await assert.rejects(
-        new Output().copy(snapshot, selection, [], monitor, {
+        new Output().copy(snapshot, selection, monitor, {
             withExportContent(callback) {
                 visible = false;
                 try {
@@ -399,7 +395,7 @@ test('save accepts an existing directory, expands home paths and resolves collis
                 },
             });
         };
-        await new Output().save(snapshot, selection, [], monitor, { folder }, operation);
+        await new Output().save(snapshot, selection, monitor, { folder }, operation);
         assert.ok(events.includes(folder === '~' ? '/home/user' : '/home/user/Pictures'));
         assert.ok(events.includes('Screenshot_date.png'));
         assert.ok(events.includes('Screenshot_date-1.png'));
@@ -420,7 +416,6 @@ test('directory creation failure propagates without completion or notification',
         new Output({ notify: () => events.push('notify') }).save(
             snapshot,
             selection,
-            [],
             monitor,
             { folder: '/unwritable' },
             { ...operation, onComplete: () => events.push('complete') },
@@ -444,7 +439,6 @@ test('a folder error rejects before the capture is announced or rendered', async
         new Output().save(
             snapshot,
             selection,
-            [],
             monitor,
             { folder: 'relative/dir' },
             { ...operation, onCaptured: () => (captured = true) },
@@ -460,13 +454,13 @@ test('compositor failure closes its stream and invalid dimensions fail export', 
     failed.context.Shell.Screenshot.composite_to_stream_finish = () => {
         throw new Error('composite failed');
     };
-    await assert.rejects(new failed.Output().render(snapshot, selection, [], monitor, operation), /composite failed/);
+    await assert.rejects(new failed.Output().render(snapshot, selection, monitor, operation), /composite failed/);
     assert.ok(failed.events.includes('close'));
     assert.equal(failed.events.includes('steal'), false);
     const mismatch = await load();
     mismatch.pixbuf.get_width = () => 799;
     await assert.rejects(
-        new mismatch.Output().render(snapshot, selection, [], monitor, operation),
+        new mismatch.Output().render(snapshot, selection, monitor, operation),
         /dimensions 799x533 differ from expected 800x533/,
     );
 });
@@ -474,13 +468,10 @@ test('compositor failure closes its stream and invalid dimensions fail export', 
 test('empty selections and missing stage paint API fail before rendering', async () => {
     const { Output, context, events } = await load();
     const output = new Output();
-    await assert.rejects(
-        output.render(snapshot, { ...selection, width: 0 }, [], monitor, operation),
-        /selection is empty/,
-    );
+    await assert.rejects(output.render(snapshot, { ...selection, width: 0 }, monitor, operation), /selection is empty/);
     delete context.global.stage.paint_to_content;
     await assert.rejects(
-        output.render(snapshot, selection, [], monitor, operation),
+        output.render(snapshot, selection, monitor, operation),
         /requires Clutter.Stage.paint_to_content/,
     );
     assert.deepEqual(events, []);
@@ -495,19 +486,19 @@ test('unaligned fallback validates the full texture dimensions', async () => {
     };
     pixbuf.get_width = () => 823;
     pixbuf.get_height = () => 548;
-    await new Output().render(snapshot, { x: 1, y: 1, width: 601, height: 400 }, [], { scale: Math.SQRT2 }, operation);
+    await new Output().render(snapshot, { x: 1, y: 1, width: 601, height: 400 }, { scale: Math.SQRT2 }, operation);
     assert.deepEqual(Array.from(events[0][0]), [1, 1, 601, 400]);
     assert.deepEqual(events[1].slice(0, 5), [texture, 0, 0, -1, -1]);
     pixbuf.get_width = () => 822;
     await assert.rejects(
-        new Output().render(snapshot, { x: 1, y: 1, width: 601, height: 400 }, [], { scale: Math.SQRT2 }, operation),
+        new Output().render(snapshot, { x: 1, y: 1, width: 601, height: 400 }, { scale: Math.SQRT2 }, operation),
         /expected 823x548/,
     );
 });
 
 test('capture is announced after readback and before the PNG completes', async () => {
     const { Output, events } = await load({ deferComposite: true });
-    await new Output().copy(snapshot, selection, [], monitor, {
+    await new Output().copy(snapshot, selection, monitor, {
         ...operation,
         onCaptured: () => events.push('captured'),
     });
@@ -532,7 +523,6 @@ test('asynchronous reservation waits for disk and cancels before touching a dest
     const saving = new Output().save(
         snapshot,
         selection,
-        [],
         monitor,
         { folder: '/screenshots' },
         {
@@ -569,27 +559,12 @@ test('asynchronous directory creation handles missing parents and concurrent cre
             get_parent: () => parent,
             get_child: () => ({ ...file, get_path: () => '/screenshots/image' }),
         });
-    await new Output().save(snapshot, selection, [], monitor, { folder: '/screenshots' }, operation);
+    await new Output().save(snapshot, selection, monitor, { folder: '/screenshots' }, operation);
     assert.deepEqual(events.slice(0, 3), ['child', 'parent', 'child']);
     assert.ok(events.includes('file-close'));
 });
 
 test('curved flat and gradient arrows use the same GPU export path for copy, PNG and JPG', async () => {
-    const curvedAnnotations = [
-        { id: 1, type: 'arrow', x1: 30, y1: 60, x2: 180, y2: 60, width: 6, color: '#ff0000', bend: 90 },
-        {
-            id: 2,
-            type: 'arrow',
-            x1: 40,
-            y1: 90,
-            x2: 210,
-            y2: 120,
-            width: 14,
-            color: '#0088ff',
-            bend: -120,
-            gradient: true,
-        },
-    ];
     for (const action of ['copy', 'PNG', 'JPG']) {
         const { Output, events, bytes } = await load();
         const output = new Output({ notify: () => events.push('notify') });
@@ -604,16 +579,8 @@ test('curved flat and gradient arrows use the same GPU export path for copy, PNG
                 }
             },
         };
-        if (action === 'copy') await output.copy(snapshot, selection, curvedAnnotations, monitor, op);
-        else
-            await output.save(
-                snapshot,
-                selection,
-                curvedAnnotations,
-                monitor,
-                { folder: '/screenshots', format: action },
-                op,
-            );
+        if (action === 'copy') await output.copy(snapshot, selection, monitor, op);
+        else await output.save(snapshot, selection, monitor, { folder: '/screenshots', format: action }, op);
         assert.equal(events[action === 'copy' ? 0 : 3], 'hide-decorations');
         const paintCall = events.find((e) => Array.isArray(e) && Array.isArray(e[0]) && e[0].length === 4);
         assert.deepEqual(Array.from(paintCall[0]), [18, 30, 603, 402]);

@@ -13,9 +13,11 @@ import {
     SWATCH_SIZE,
     TOOLS,
     buttonFill,
-    toolbarLayout,
     tooltipText,
+    STYLE_BAR,
+    TOP_BAR,
 } from '../src/ui/toolbarModel.js';
+import { toolbarLayout } from '../src/ui/toolbarLayout.js';
 
 class Actor {
     constructor(props = {}) {
@@ -180,6 +182,8 @@ function make(scale = 1, { animations = true, ...options } = {}) {
         buttonFill,
         toolbarLayout,
         tooltipText,
+        TOP_BAR,
+        STYLE_BAR,
         global: { stage: {} },
         Clutter: {
             Orientation: { VERTICAL: 1, HORIZONTAL: 0 },

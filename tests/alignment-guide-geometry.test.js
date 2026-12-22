@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { alignmentGuideGeometry, guideScale } from '../src/rendering/alignmentGuideGeometry.js';
+import { alignmentGuideGeometry } from '../src/rendering/alignmentGuideGeometry.js';
+import { monitorScale } from '../src/core/geometry.js';
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} !== ${b}`);
 const grid = (value, scale) => near(value * scale, Math.round(value * scale));
@@ -82,12 +83,11 @@ test('fractional monitor sizes never produce negative or oversize strips', () =>
     }
 });
 
-test('monitor scale precedence matches the magnifier', () => {
-    assert.equal(guideScale({ scale: 2, scaleFactor: 3 }, 4), 2);
-    assert.equal(guideScale({ scaleFactor: 3 }, 4), 3);
-    assert.equal(guideScale({}, 4), 4);
+test('monitor scale falls back to the texture scale', () => {
+    assert.equal(monitorScale({ scale: 2 }, 4), 2);
+    assert.equal(monitorScale({}, 4), 4);
     const monitor = { x: 0, y: 0, width: 100, height: 100 };
-    assert.equal(alignmentGuideGeometry({ x: 10, y: 10 }, { ...monitor, scaleFactor: 2 }, 1).scale, 2);
+    assert.equal(alignmentGuideGeometry({ x: 10, y: 10 }, { ...monitor, scale: 2 }, 1).scale, 2);
     assert.equal(alignmentGuideGeometry({ x: 10, y: 10 }, monitor, 1.5).scale, 1.5);
 });
 

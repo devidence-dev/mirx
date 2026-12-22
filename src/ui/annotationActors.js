@@ -5,13 +5,12 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import { markerNumbers } from '../core/editor.js';
-import { markerRadius, rectAt, snapToGrid } from '../core/geometry.js';
+import { markerRadius, monitorScale, rectAt, snapToGrid } from '../core/geometry.js';
 import { textFont } from '../rendering/annotations.js';
 import {
     arrowBounds,
     arrowUniforms,
     contrastColor,
-    effectTextureUniforms,
     ellipseUniforms,
     gradientShades,
     gradientUniforms,
@@ -32,21 +31,7 @@ import {
     PIXELATE_DECLARATIONS,
 } from './shaders.js';
 import { AnnotationShadow } from './annotationShadow.js';
-
-export function setUniforms(effect, values) {
-    effect.locations ??= new Map();
-    for (const [name, value] of Object.entries(values)) {
-        if (!effect.locations.has(name)) effect.locations.set(name, effect.get_uniform_location(name));
-        // GIR array-length metadata hides total_count from the GJS signature.
-        effect.set_uniform_float(effect.locations.get(name), value.length, value);
-    }
-}
-
-export function textureUniforms(effect) {
-    const actor = effect.get_actor();
-    const texture = effect.get_texture();
-    return effectTextureUniforms(actor, [texture.get_width(), texture.get_height()], actor.get_resource_scale());
-}
+import { setUniforms, textureUniforms } from './effects.js';
 
 const EllipseEffect = GObject.registerClass(
     { GTypeName: 'MirxEllipseEffect' },
@@ -144,6 +129,11 @@ function colorOf(value) {
     return /^[0-9a-f]{6}$/i.test(color) ? `#${color}` : '#ff0000';
 }
 
+// '#rrggbb' -> [r, g, b] as 0-255 integers.
+function rgbOf(color) {
+    return [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16));
+}
+
 function place(actor, rect) {
     actor.set_position(rect.x, rect.y);
     actor.set_size(rect.width, rect.height);
@@ -177,8 +167,7 @@ function updateRectangle(entry, annotation, color, width) {
 function updateHighlighter(entry, annotation, color) {
     place(entry.actor, rectangleGeometry(annotation));
     if (entry.style !== color) {
-        const rgb = [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16));
-        entry.actor.set_style(`background-color: rgba(${rgb.join(', ')}, 0.35);`);
+        entry.actor.set_style(`background-color: rgba(${rgbOf(color).join(', ')}, 0.35);`);
         entry.style = color;
     }
 }
@@ -239,6 +228,121 @@ function syncHidden(entry, annotation, editingId) {
     else entry.actor.show();
 }
 
+function updateCircle(entry, annotation, color, scale) {
+    place(entry.actor, rectangleGeometry(annotation));
+    entry.empty = annotation.x1 === annotation.x2 || annotation.y1 === annotation.y2;
+    entry.effect.annotation = { ...annotation };
+    entry.effect.physicalScale = scale;
+    entry.effect.color = rgbOf(color).map((c) => c / 255);
+    entry.effect.shades = annotation.gradient ? gradientShades(color) : null;
+    entry.actor.queue_redraw();
+}
+
+function updateArrow(entry, annotation, color, scale) {
+    place(entry.actor, arrowBounds(annotation));
+    entry.effect.annotation = { ...annotation };
+    entry.effect.physicalScale = scale;
+    entry.effect.color = rgbOf(color).map((c) => c / 255);
+    entry.effect.shades = annotation.gradient ? gradientShades(color) : null;
+    entry.actor.queue_redraw();
+}
+
+function updateMarker(entry, annotation, color, width, number, scale) {
+    place(entry.disc, markerDisc(annotation, 1, scale).rect);
+    entry.effect.marker = annotation;
+    entry.effect.physicalScale = scale;
+    entry.effect.color = rgbOf(color).map((c) => c / 255);
+    entry.effect.shades = annotation.gradient ? gradientShades(color) : null;
+    entry.disc.queue_redraw();
+    updateMarkerLabel(entry, annotation, color, width, String(number), scale);
+}
+
+function updatePixelate(entry, annotation, selection, stage) {
+    const geometry = pixelateGeometry(annotation, selection, stage);
+    place(entry.actor, geometry.rect);
+    entry.empty = geometry.rect.width === 0 || geometry.rect.height === 0;
+    entry.image.set_position(-geometry.rect.x, -geometry.rect.y);
+    entry.effect.geometry = geometry;
+    entry.actor.queue_redraw();
+}
+
+const white = () => {
+    const [, background] = Cogl.Color.from_string('#ffffff');
+    return background;
+};
+
+// Everything that differs per annotation type: how its actors are built, how they take a model
+// update, and the box its drop shadow follows. Unknown types fall back to PLAIN.
+const boxRect = (_entry, annotation) => rectangleGeometry(annotation);
+const PLAIN = {
+    create: () => ({ actor: new St.Widget() }),
+    update: () => {},
+    shadowRect: boxRect,
+};
+const KINDS = {
+    rectangle: {
+        ...PLAIN,
+        update: (entry, annotation, { color, width }) => updateRectangle(entry, annotation, color, width),
+    },
+    highlighter: {
+        ...PLAIN,
+        update: (entry, annotation, { color }) => updateHighlighter(entry, annotation, color),
+    },
+    arrow: {
+        create: () => ({ actor: new Clutter.Actor({ background_color: white() }), effect: new ArrowEffect() }),
+        update: (entry, annotation, { color, scale }) => updateArrow(entry, annotation, color, scale),
+        shadowRect: (_entry, annotation) => arrowBounds(annotation),
+    },
+    text: {
+        create: () => ({ actor: new Clutter.Text({ single_line_mode: false }) }),
+        update: (entry, annotation, { color, width, scale }) => updateText(entry, annotation, color, width, scale),
+        shadowRect: (entry, annotation, { scale }) => {
+            const [, width] = entry.actor.get_preferred_width(-1);
+            const [, height] = entry.actor.get_preferred_height(width);
+            return {
+                x: snapToGrid(annotation.x1, scale),
+                y: snapToGrid(annotation.y1, scale),
+                width,
+                height,
+            };
+        },
+    },
+    circle: {
+        create: () => ({ actor: new Clutter.Actor({ background_color: white() }), effect: new EllipseEffect() }),
+        update: (entry, annotation, { color, scale }) => updateCircle(entry, annotation, color, scale),
+        shadowRect: boxRect,
+    },
+    marker: {
+        // Only the disc carries the effect, so the number is drawn unfiltered.
+        create: () => {
+            const actor = new Clutter.Actor();
+            const disc = new Clutter.Actor({ background_color: white() });
+            const shadow = new Clutter.Text();
+            const label = new Clutter.Text();
+            actor.add_child(disc);
+            actor.add_child(shadow);
+            actor.add_child(label);
+            return { actor, disc, shadow, label, effect: new EllipseEffect() };
+        },
+        update: (entry, annotation, { color, width, number, scale }) =>
+            updateMarker(entry, annotation, color, width, number, scale),
+        shadowRect: (_entry, annotation, { scale }) => markerDisc(annotation, 1, scale).rect,
+    },
+    pixelate: {
+        create: (owner) => {
+            const actor = new Clutter.Actor({ clip_to_allocation: true });
+            const image = new Clutter.Actor({ content: owner.snapshot.content, ...owner._stage });
+            image.set_content_scaling_filters(Clutter.ScalingFilter.NEAREST, Clutter.ScalingFilter.NEAREST);
+            actor.add_child(image);
+            return { actor, image, effect: new PixelateEffect() };
+        },
+        update: (entry, annotation, { selection, stage }) => updatePixelate(entry, annotation, selection, stage),
+        shadowRect: (_entry, annotation, { selection, stage }) => pixelateGeometry(annotation, selection, stage).rect,
+    },
+};
+
+const kindOf = (type) => (Object.hasOwn(KINDS, type) ? KINDS[type] : PLAIN);
+
 export class AnnotationActors {
     constructor({ snapshot, width, height }) {
         this.snapshot = snapshot;
@@ -250,42 +354,14 @@ export class AnnotationActors {
     }
 
     _create(annotation) {
-        let actor,
+        const {
+            actor,
             image = null,
-            effect = null,
             disc = null,
             shadow = null,
-            label = null;
-        if (annotation.type === 'arrow') {
-            const [, background] = Cogl.Color.from_string('#ffffff');
-            actor = new Clutter.Actor({ background_color: background });
-            effect = new ArrowEffect();
-        } else if (annotation.type === 'text') {
-            actor = new Clutter.Text({ single_line_mode: false });
-        } else if (annotation.type === 'circle') {
-            const [, background] = Cogl.Color.from_string('#ffffff');
-            actor = new Clutter.Actor({ background_color: background });
-            effect = new EllipseEffect();
-        } else if (annotation.type === 'marker') {
-            // Only the disc carries the effect, so the number is drawn unfiltered.
-            const [, background] = Cogl.Color.from_string('#ffffff');
-            actor = new Clutter.Actor();
-            disc = new Clutter.Actor({ background_color: background });
-            shadow = new Clutter.Text();
-            label = new Clutter.Text();
-            actor.add_child(disc);
-            actor.add_child(shadow);
-            actor.add_child(label);
-            effect = new EllipseEffect();
-        } else if (annotation.type === 'pixelate') {
-            actor = new Clutter.Actor({ clip_to_allocation: true });
-            image = new Clutter.Actor({ content: this.snapshot.content, ...this._stage });
-            image.set_content_scaling_filters(Clutter.ScalingFilter.NEAREST, Clutter.ScalingFilter.NEAREST);
-            actor.add_child(image);
-            effect = new PixelateEffect();
-        } else {
-            actor = new St.Widget();
-        }
+            label = null,
+            effect = null,
+        } = kindOf(annotation.type).create(this);
         const entry = {
             actor,
             image,
@@ -307,97 +383,27 @@ export class AnnotationActors {
     _updateEntry(entry, annotation, selection, number) {
         const color = colorOf(annotation.color);
         const width = Math.max(1, annotation.width || 3);
-        switch (annotation.type) {
-            case 'rectangle':
-                updateRectangle(entry, annotation, color, width);
-                break;
-            case 'highlighter':
-                updateHighlighter(entry, annotation, color);
-                break;
-            case 'arrow':
-                this._updateArrow(entry, annotation, color);
-                break;
-            case 'text':
-                updateText(entry, annotation, color, width, this._physicalScale);
-                break;
-            case 'circle':
-                this._updateCircle(entry, annotation, color);
-                break;
-            case 'marker':
-                this._updateMarker(entry, annotation, color, width, number);
-                break;
-            case 'pixelate':
-                this._updatePixelate(entry, annotation, selection);
-                break;
-        }
-    }
-
-    _updateCircle(entry, annotation, color) {
-        place(entry.actor, rectangleGeometry(annotation));
-        entry.empty = annotation.x1 === annotation.x2 || annotation.y1 === annotation.y2;
-        entry.effect.annotation = { ...annotation };
-        entry.effect.physicalScale = this._physicalScale;
-        entry.effect.color = [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16) / 255);
-        entry.effect.shades = annotation.gradient ? gradientShades(color) : null;
-        entry.actor.queue_redraw();
-    }
-
-    _updateArrow(entry, annotation, color) {
-        place(entry.actor, arrowBounds(annotation));
-        entry.effect.annotation = { ...annotation };
-        entry.effect.physicalScale = this._physicalScale;
-        entry.effect.color = [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16) / 255);
-        entry.effect.shades = annotation.gradient ? gradientShades(color) : null;
-        entry.actor.queue_redraw();
+        kindOf(annotation.type).update(entry, annotation, {
+            color,
+            width,
+            number,
+            selection,
+            scale: this._physicalScale,
+            stage: this._stage,
+        });
     }
 
     _shadowRect(entry, annotation, selection) {
-        switch (annotation.type) {
-            case 'arrow':
-                return arrowBounds(annotation);
-            case 'marker':
-                return markerDisc(annotation, 1, this._physicalScale).rect;
-            case 'pixelate':
-                return pixelateGeometry(annotation, selection, this._stage).rect;
-            case 'text': {
-                const [, width] = entry.actor.get_preferred_width(-1);
-                const [, height] = entry.actor.get_preferred_height(width);
-                const scale = this._physicalScale;
-                return {
-                    x: snapToGrid(annotation.x1, scale),
-                    y: snapToGrid(annotation.y1, scale),
-                    width,
-                    height,
-                };
-            }
-            default:
-                return rectangleGeometry(annotation);
-        }
-    }
-
-    _updateMarker(entry, annotation, color, width, number) {
-        const scale = this._physicalScale;
-        place(entry.disc, markerDisc(annotation, 1, scale).rect);
-        entry.effect.marker = annotation;
-        entry.effect.physicalScale = scale;
-        entry.effect.color = [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16) / 255);
-        entry.effect.shades = annotation.gradient ? gradientShades(color) : null;
-        entry.disc.queue_redraw();
-        updateMarkerLabel(entry, annotation, color, width, String(number), scale);
-    }
-
-    _updatePixelate(entry, annotation, selection) {
-        const geometry = pixelateGeometry(annotation, selection, this._stage);
-        place(entry.actor, geometry.rect);
-        entry.empty = geometry.rect.width === 0 || geometry.rect.height === 0;
-        entry.image.set_position(-geometry.rect.x, -geometry.rect.y);
-        entry.effect.geometry = geometry;
-        entry.actor.queue_redraw();
+        return kindOf(annotation.type).shadowRect(entry, annotation, {
+            selection,
+            scale: this._physicalScale,
+            stage: this._stage,
+        });
     }
 
     _monitorScale(selection) {
         const monitor = selection && rectAt(this.snapshot.monitors ?? [], selection);
-        return monitor?.scale ?? monitor?.scaleFactor ?? this.snapshot.scale ?? 1;
+        return monitorScale(monitor, this.snapshot.scale ?? 1);
     }
 
     _syncClip(selection) {

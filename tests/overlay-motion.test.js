@@ -8,6 +8,7 @@ import { isCtrlKey, resolveKey } from '../src/ui/keyboardShortcuts.js';
 import { TextEditSession } from '../src/ui/textEditSession.js';
 import { toolbarState } from '../src/ui/toolbarModel.js';
 import { rectAt, physicalRect, snapToGrid } from '../src/core/geometry.js';
+import { SelectionFrame } from '../src/ui/selectionFrame.js';
 
 const source = `${readFileSync(new URL('../src/ui/overlay.js', import.meta.url), 'utf8')
     .replace(/^import [^;]*;\n/gm, '')
@@ -17,6 +18,7 @@ function fixture() {
     const calls = [];
     let now = 1000;
     const Overlay = vm.runInNewContext(source, {
+        SelectionFrame,
         Clutter: { EVENT_STOP: 'stop', EVENT_PROPAGATE: 'propagate' },
         global: { stage: { get_event_actor: () => null } },
         GLib: {
@@ -34,6 +36,7 @@ function fixture() {
     });
     const view = Object.create(Overlay.prototype);
     Object.assign(view, {
+        _textSession: { current: null },
         _busy: false,
         _dragging: true,
         perfLog: () => true,
@@ -112,6 +115,7 @@ function cursorFixture() {
         ),
     );
     const Overlay = vm.runInNewContext(source, {
+        SelectionFrame,
         Clutter: { CursorType: cursors, PickMode: { REACTIVE: 1 } },
         St: { Button },
         cursorFor,
@@ -140,7 +144,7 @@ function cursorFixture() {
         _busy: false,
         _dragging: false,
         _selectionDrag: false,
-        _textEdit: null,
+        _textSession: { current: null },
         snapshot: { monitors: [monitor] },
         editor: {
             setCtrlSelect() {},
@@ -163,7 +167,7 @@ function cursorFixture() {
         }),
         enterAction: () => 'copy',
         _tooltip: { hideNow: noop },
-        _dimensions: { ...actor },
+        _selection: { update() {}, showDimensions() {}, shades: [], actors: [] },
         _hint: { ...actor },
         _magnifier: { update: noop },
         _guides: { update: noop },
@@ -231,7 +235,7 @@ test('refresh resolves cursors and repicks controls after placement and tool cha
     f.pick(f.toolbar);
     view._refresh();
     assert.equal(view.cursor, 'DEFAULT');
-    view._textEdit = { actor: f.text };
+    view._textSession = { current: { actor: f.text } };
     f.pick(f.text);
     view._refresh();
     assert.equal(view.cursor, 'TEXT');

@@ -7,6 +7,7 @@ import { ExportController } from '../src/ui/exportController.js';
 import { isCtrlKey, resolveKey } from '../src/ui/keyboardShortcuts.js';
 import { TextEditSession } from '../src/ui/textEditSession.js';
 import { toolbarState, TOOLS } from '../src/ui/toolbarModel.js';
+import { SelectionFrame } from '../src/ui/selectionFrame.js';
 
 const source = `${readFileSync(new URL('../src/ui/overlay.js', import.meta.url), 'utf8')
     .replace(/^import [^;]*;\n/gm, '')
@@ -49,6 +50,7 @@ function fixture({ action = 'copy', timed = true, selection = true } = {}) {
         },
     };
     const Overlay = vm.runInNewContext(source, {
+        SelectionFrame,
         Clutter,
         ExportController,
         TextEditSession,
@@ -69,7 +71,6 @@ function fixture({ action = 'copy', timed = true, selection = true } = {}) {
     Object.assign(view, {
         _busy: false,
         _dragging: false,
-        _textEdit: null,
         perfLog: () => timed,
         enterAction: () => action,
         _tooltip: { hideNow() {} },
@@ -116,6 +117,18 @@ function fixture({ action = 'copy', timed = true, selection = true } = {}) {
             calls.push(chosen);
             complete = callback;
         },
+    });
+    view._textSession = new TextEditSession({
+        editor: view.editor,
+        parent: view.actor,
+        scale: () => 1,
+        onRefresh: () => view._refresh(),
+        clearCtrlSelect() {},
+        createText() {},
+        createContainer() {},
+        side() {},
+        escapeKey: Clutter.KEY_Escape,
+        onFinish: (commit) => view._finishText(commit),
     });
     const event = (symbol = Clutter.KEY_Return, state = 0) => ({
         get_key_symbol() {
@@ -178,7 +191,7 @@ test('Enter without selection or when committing text does not report an export'
         false,
     );
     const editing = fixture();
-    editing.view._textEdit = {};
+    editing.view._textSession.current = {};
     editing.view._key(editing.event());
     editing.deliver();
     assert.deepEqual(editing.calls, ['clock', 'text', 'refresh']);
@@ -210,7 +223,7 @@ test('tool keys work in both cases and are gated by state and modifiers', () => 
     assert.equal(TOOLS[0].id, 'select', 'V chooses the explicit select tool');
     for (const gate of ['selection', 'text', 'drag', 'busy', 'ctrl', 'alt', 'super', 'meta']) {
         const f = fixture({ selection: gate !== 'selection' });
-        f.view._textEdit = gate === 'text' ? {} : null;
+        f.view._textSession.current = gate === 'text' ? {} : null;
         f.view._dragging = gate === 'drag';
         f.view._busy = gate === 'busy';
         const masks = { ctrl: 1, alt: 2, super: 4, meta: 8 };

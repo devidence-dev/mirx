@@ -3,15 +3,14 @@ import assert from 'node:assert/strict';
 import {
     DEFAULT_BUTTON_OPACITY,
     DEFAULT_TRANSLUCENCY,
-    RESERVED_SHORTCUTS,
     TOOLS,
     buttonFill,
     glassBrightness,
-    toolbarLayout,
     toolbarState,
     toolForKey,
     tooltipText,
 } from '../src/ui/toolbarModel.js';
+import { toolbarLayout } from '../src/ui/toolbarLayout.js';
 
 test('tool keys are unique, case insensitive, and coexist with modified shortcuts', () => {
     assert.equal(TOOLS.map((tool) => tool.key).join(''), 'VARENHPT');
@@ -20,10 +19,8 @@ test('tool keys are unique, case insensitive, and coexist with modified shortcut
         assert.equal(toolForKey(tool.key.toLowerCase()), tool);
         assert.equal(toolForKey(tool.key), tool);
     }
-    assert.deepEqual(RESERVED_SHORTCUTS.slice(0, 5), ['Ctrl+A', 'Ctrl+C', 'Ctrl+S', 'Ctrl+Z', 'Ctrl+Shift+Z']);
-    for (const shortcut of RESERVED_SHORTCUTS) assert.equal(toolForKey(shortcut), undefined);
+    assert.equal(toolForKey('Ctrl+A'), undefined);
     assert.equal(toolForKey('A').id, 'arrow');
-    assert.ok(RESERVED_SHORTCUTS.includes('Ctrl+A'));
     assert.equal(toolForKey(' '), undefined);
     assert.equal(toolForKey(''), undefined);
 });

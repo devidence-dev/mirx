@@ -8,12 +8,14 @@ import { ExportController } from '../src/ui/exportController.js';
 import { isCtrlKey, resolveKey } from '../src/ui/keyboardShortcuts.js';
 import { TextEditSession } from '../src/ui/textEditSession.js';
 import { toolbarState } from '../src/ui/toolbarModel.js';
+import { SelectionFrame } from '../src/ui/selectionFrame.js';
 
 // Load the class without GNOME imports; these tests exercise its actor protocol only.
 const source = `${readFileSync(new URL('../src/ui/overlay.js', import.meta.url), 'utf8')
     .replace(/^import [^;]*;\n/gm, '')
     .replace('export class Overlay', 'class Overlay')}\nthis.Overlay = Overlay;`;
 const Overlay = vm.runInNewContext(source, {
+    SelectionFrame,
     Clutter: {
         CursorType: { TEXT: 1, CROSSHAIR: 2, DEFAULT: 3 },
         PickMode: { REACTIVE: 1 },
@@ -52,14 +54,10 @@ for (const guidesVisible of [true, false])
         const gradient = actor();
         const annotationShadow = actor();
         Object.assign(view, {
-            _shades: [actor(), actor(false)],
+            _selection: { shades: [actor(), actor(false)], actors: [actor(), actor(), ...[actor()], actor()] },
             _annotationDecorations: { actor: actor() },
             _draft: { actor: actor() },
             _guides: { actor: actor(guidesVisible) },
-            _frameRing: actor(),
-            _frame: actor(),
-            _handles: [actor()],
-            _dimensions: actor(),
             _hint: actor(false),
             _error: actor(),
             _toolbar: actor(),
@@ -72,21 +70,18 @@ for (const guidesVisible of [true, false])
                 },
             },
             _magnifier: { actor: actor() },
-            _textEdit: { actor: actor() },
+            _textSession: { current: { actor: actor() } },
             _annotations: {
                 actor: Object.assign(actor(), { children: [annotationShadow, marker, gradient] }),
                 prepareExport() {},
             },
         });
         const hidden = [
-            ...view._shades,
+            ...view._selection.shades,
             view._annotationDecorations.actor,
             view._draft.actor,
             view._guides.actor,
-            view._frameRing,
-            view._frame,
-            ...view._handles,
-            view._dimensions,
+            ...view._selection.actors,
             view._hint,
             view._error,
             view._toolbar,
@@ -138,14 +133,11 @@ test('export allocates committed annotations before capture', () => {
     const calls = [];
     const view = Object.create(Overlay.prototype);
     Object.assign(view, {
+        _textSession: { current: null },
         _annotations: { prepareExport: () => calls.push('allocate') },
-        _shades: [],
+        _selection: { shades: [], actors: [actor(), actor(), ...[], actor()] },
         _annotationDecorations: { actor: actor() },
         _draft: { actor: actor() },
-        _frameRing: actor(),
-        _frame: actor(),
-        _handles: [],
-        _dimensions: actor(),
         _hint: actor(),
         _error: actor(),
         _guides: { actor: actor() },
@@ -161,6 +153,7 @@ test('export commits text and refreshes before calling the export handler', () =
     const calls = [];
     const view = Object.create(Overlay.prototype);
     Object.assign(view, {
+        _textSession: { current: null },
         _busy: false,
         _finishText: (commit) => calls.push(['text', commit]),
         _refresh: () => calls.push(['refresh']),
@@ -194,6 +187,7 @@ test('rectangle motion routes changing drafts through the draft layer without ca
         hitTarget: () => ({ kind: 'canvas' }),
     };
     Object.assign(view, {
+        _textSession: { current: null },
         editor,
         perfLog: () => false,
         _busy: false,
@@ -218,16 +212,10 @@ test('rectangle motion routes changing drafts through the draft layer without ca
             placeFor() {},
         },
         enterAction: () => 'copy',
-        _dimensions: {
-            show() {},
-            get_preferred_width: () => [0, 1],
-            get_preferred_height: () => [0, 1],
-            set_position() {},
-        },
+        _selection: { update() {}, showDimensions() {}, shades: [], actors: [] },
         _hint: { hide() {} },
         _magnifier: { update() {} },
         _guides: { update() {} },
-        _updateDecorations() {},
         _annotations: {
             update(items) {
                 calls.push(['committed', items]);
@@ -271,6 +259,7 @@ test('moving a pixelation refreshes actors without preparing pixels', () => {
     };
     const view = Object.create(Overlay.prototype);
     Object.assign(view, {
+        _textSession: { current: null },
         editor,
         perfLog: () => false,
         _busy: false,
@@ -295,16 +284,10 @@ test('moving a pixelation refreshes actors without preparing pixels', () => {
             placeFor() {},
         },
         enterAction: () => 'copy',
-        _dimensions: {
-            show() {},
-            get_preferred_width: () => [0, 1],
-            get_preferred_height: () => [0, 1],
-            set_position() {},
-        },
+        _selection: { update() {}, showDimensions() {}, shades: [], actors: [] },
         _hint: { hide() {} },
         _magnifier: { update() {} },
         _guides: { update() {} },
-        _updateDecorations() {},
         _annotations: {
             update(items) {
                 positions.push(items[0].x1);
@@ -327,14 +310,11 @@ test('export keeps clipped curved flat and gradient arrows visible while hiding 
     const bendHint = actor();
     const decorations = Object.assign(actor(), { children: [bendHandle, bendHint] });
     Object.assign(view, {
-        _shades: [actor()],
+        _textSession: { current: null },
+        _selection: { shades: [actor()], actors: [actor(), actor(), ...[actor()], actor()] },
         _annotationDecorations: { actor: decorations },
         _draft: { actor: actor() },
         _guides: { actor: actor() },
-        _frameRing: actor(),
-        _frame: actor(),
-        _handles: [actor()],
-        _dimensions: actor(),
         _hint: actor(),
         _error: actor(),
         _toolbar: actor(),

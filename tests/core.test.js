@@ -21,14 +21,9 @@ import {
     markerRadius,
     snapToGrid,
 } from '../src/core/geometry.js';
-import {
-    ARROW_BEND_SNAP,
-    Editor,
-    annotationHit,
-    annotationRect,
-    markerNumbers,
-    supportsGradient,
-} from '../src/core/editor.js';
+import { ARROW_BEND_SNAP, Editor, markerNumbers } from '../src/core/editor.js';
+import { annotationRect, supportsGradient } from '../src/core/annotationTypes.js';
+import { annotationHit } from '../src/core/hit.js';
 
 test('selection handles remain available while an annotation tool is active', () => {
     const e = new Editor({ monitors: [{ x: 0, y: 0, width: 800, height: 600 }] });

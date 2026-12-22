@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { monitorScale } from '../src/core/geometry.js';
 import { MASK_CODE, MASK_DECLARATIONS } from '../src/ui/shaders.js';
 
 class Actor {
@@ -73,6 +74,7 @@ const Magnifier = vm.runInNewContext(source, {
     },
     MASK_CODE,
     MASK_DECLARATIONS,
+    monitorScale,
     textureUniforms: () => ({ textureSize: [10, 3], contentOffset: [1, 0], extent: [7, 3] }),
     setUniforms: (_effect, values) => uniforms.push(values),
 });
@@ -128,7 +130,7 @@ test('crosshair edges align to the monitor physical grid at fractional scale and
     const magnifier = new Magnifier({ content: {}, scale: 2 }, 800, 600);
     for (const monitor of [
         { x: 1, y: 2, width: 800, height: 600, scale: 4 / 3 },
-        { x: 1, y: 2, width: 100, height: 100, scaleFactor: 4 / 3 },
+        { x: 1, y: 2, width: 100, height: 100, scale: 4 / 3 },
     ]) {
         for (const point of [
             { x: monitor.x + 12.25, y: monitor.y + 13.5 },

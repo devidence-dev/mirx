@@ -116,9 +116,13 @@ export class ImageOutput {
         };
     }
 
-    async copy(snapshot, selection, annotations, monitor, operation = {}) {
+    render() {
+        throw new Error('render() must be implemented by a subclass');
+    }
+
+    async copy(snapshot, selection, monitor, operation = {}) {
         const { isCancelled = () => false } = operation;
-        const { pngBytes } = await this.render(snapshot, selection, annotations, monitor, operation);
+        const { pngBytes } = await this.render(snapshot, selection, monitor, operation);
         if (isCancelled()) return;
         const delivered = this._time('export-clipboard');
         St.Clipboard.get_default().set_content(St.ClipboardType.CLIPBOARD, 'image/png', pngBytes);
@@ -127,7 +131,7 @@ export class ImageOutput {
         this._notify('Capture copied', 'The image was copied to the clipboard.');
     }
 
-    async save(snapshot, selection, annotations, monitor, { folder, format = 'PNG' }, operation = {}) {
+    async save(snapshot, selection, monitor, { folder, format = 'PNG' }, operation = {}) {
         const { isCancelled = () => false } = operation;
         // Validate the folder before rendering: render() may close the overlay, and a configuration
         // error must still leave the session open so the user can retry.
@@ -146,7 +150,7 @@ export class ImageOutput {
                 await discardFile(file, stream);
                 return null;
             }
-            const { pixbuf, pngBytes } = await this.render(snapshot, selection, annotations, monitor, operation);
+            const { pixbuf, pngBytes } = await this.render(snapshot, selection, monitor, operation);
             if (isCancelled()) {
                 await discardFile(file, stream);
                 return null;

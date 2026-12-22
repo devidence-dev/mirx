@@ -106,16 +106,8 @@ export class CaptureSession {
         this._view?.setBusy(true);
         try {
             if (action === 'save')
-                await this.output.save(
-                    snapshot,
-                    editor.selection,
-                    editor.annotations,
-                    editor.monitor,
-                    config,
-                    operation,
-                );
-            else if (action === 'copy')
-                await this.output.copy(snapshot, editor.selection, editor.annotations, editor.monitor, operation);
+                await this.output.save(snapshot, editor.selection, editor.monitor, config, operation);
+            else if (action === 'copy') await this.output.copy(snapshot, editor.selection, editor.monitor, operation);
             else throw new Error(`Unknown action: ${action}`);
             total();
             if (generation === this._generation) this.close();

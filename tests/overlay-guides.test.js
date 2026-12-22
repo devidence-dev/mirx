@@ -10,6 +10,7 @@ import { ExportController } from '../src/ui/exportController.js';
 import { isCtrlKey, resolveKey } from '../src/ui/keyboardShortcuts.js';
 import { TextEditSession } from '../src/ui/textEditSession.js';
 import { toolbarState } from '../src/ui/toolbarModel.js';
+import { SelectionFrame } from '../src/ui/selectionFrame.js';
 
 class Actor {
     constructor(properties = {}) {
@@ -185,6 +186,7 @@ function fixture() {
         },
     };
     const Overlay = vm.runInNewContext(source, {
+        SelectionFrame,
         Clutter: {
             Actor,
             Text,
@@ -268,17 +270,14 @@ test('guides sit above annotations and shades, below frame, handles, labels, too
     const guides = index(overlay._guides.actor);
     assert.ok(guides >= 0);
     for (const below of [
-        ...overlay._shades,
+        ...overlay._selection.shades,
         overlay._annotations.actor,
         overlay._draft.actor,
         overlay._annotationDecorations.actor,
     ])
         assert.ok(index(below) < guides);
     for (const above of [
-        overlay._frameRing,
-        overlay._frame,
-        ...overlay._handles,
-        overlay._dimensions,
+        ...overlay._selection.actors,
         overlay._hint,
         overlay._error,
         overlay._toolbar,
@@ -338,19 +337,19 @@ test('state matrix: initial, creation, completion, interior move, resize, tools,
     assertShared(f, true);
     overlay._release(event(corner.x, corner.y));
     editor.setTool(null);
-    overlay._textEdit = { actor: new Actor() };
+    overlay._textSession.current = { actor: new Actor() };
     overlay._refresh();
     assertShared(f, false);
-    overlay._textEdit = null;
+    overlay._textSession.current = null;
     overlay._refresh();
     assertShared(f, false); // a completed selection stays hidden
     editor.selection = null;
     overlay._refresh();
     assertShared(f, true);
-    overlay._textEdit = { actor: new Actor() };
+    overlay._textSession.current = { actor: new Actor() };
     overlay._refresh();
     assertShared(f, false);
-    overlay._textEdit = null;
+    overlay._textSession.current = null;
     overlay.setBusy(true);
     assertShared(f, false);
     overlay.setBusy(false);
@@ -406,10 +405,10 @@ test('busy and text-edit transitions restore the platform cursor without pointer
     assert.equal(overlay.actor.cursor, 2);
     overlay.setBusy(false);
     assert.equal(overlay.actor.cursor, 4);
-    overlay._textEdit = { actor: new Actor() };
+    overlay._textSession.current = { actor: new Actor() };
     overlay._refresh();
     assert.equal(overlay.actor.cursor, 2);
-    overlay._textEdit = null;
+    overlay._textSession.current = null;
     overlay._refresh();
     assert.equal(overlay.actor.cursor, 4);
     overlay.destroy();
@@ -495,14 +494,17 @@ test('selection frame keeps its bounds and 10 px handles stay centred', () => {
     editor.selectMonitor({ x: 10, y: 10 });
     overlay._refresh();
     const selection = editor.selection;
-    assert.deepEqual(overlay._frame.position, [selection.x, selection.y]);
-    assert.deepEqual(overlay._frame.size, [selection.width, selection.height]);
+    assert.deepEqual(overlay._selection.frame.position, [selection.x, selection.y]);
+    assert.deepEqual(overlay._selection.frame.size, [selection.width, selection.height]);
     // The dark ring sits one pixel outside the frame and below it, never over the selection interior.
-    assert.deepEqual(overlay._frameRing.position, [selection.x - 1, selection.y - 1]);
-    assert.deepEqual(overlay._frameRing.size, [selection.width + 2, selection.height + 2]);
-    assert.ok(overlay.actor.children.indexOf(overlay._frameRing) < overlay.actor.children.indexOf(overlay._frame));
+    assert.deepEqual(overlay._selection.ring.position, [selection.x - 1, selection.y - 1]);
+    assert.deepEqual(overlay._selection.ring.size, [selection.width + 2, selection.height + 2]);
+    assert.ok(
+        overlay.actor.children.indexOf(overlay._selection.ring) <
+            overlay.actor.children.indexOf(overlay._selection.frame),
+    );
     handles(selection).forEach((point, index) => {
-        const handle = overlay._handles[index];
+        const handle = overlay._selection.handleActors[index];
         assert.equal(handle.width, 10);
         assert.equal(handle.height, 10);
         assert.deepEqual(handle.position, [point.x - 5, point.y - 5]);
@@ -515,9 +517,9 @@ test('selection frame snaps to the physical pixel grid at fractional scale', () 
     editor.selection = { x: 11, y: 21, width: 101, height: 51 };
     overlay._refresh();
     const p = physicalRect(editor.selection, 1.5);
-    assert.deepEqual(overlay._frame.position, [p.x / 1.5, p.y / 1.5]);
-    assert.deepEqual(overlay._frame.size, [p.width / 1.5, p.height / 1.5]);
-    assert.deepEqual(overlay._frameRing.position, [p.x / 1.5 - 1, p.y / 1.5 - 1]);
+    assert.deepEqual(overlay._selection.frame.position, [p.x / 1.5, p.y / 1.5]);
+    assert.deepEqual(overlay._selection.frame.size, [p.width / 1.5, p.height / 1.5]);
+    assert.deepEqual(overlay._selection.ring.position, [p.x / 1.5 - 1, p.y / 1.5 - 1]);
 });
 
 test('inline text editor snaps its container to the physical grid while the model keeps the raw point', () => {

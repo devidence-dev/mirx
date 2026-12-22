@@ -6,7 +6,7 @@ import St from 'gi://St';
 
 import { snapToGrid } from '../core/geometry.js';
 import { alignmentGuideGeometry } from '../rendering/alignmentGuideGeometry.js';
-import { setUniforms, textureUniforms } from './annotationActors.js';
+import { setUniforms, textureUniforms } from './effects.js';
 import { CROSS_CODE, CROSS_DECLARATIONS, GUIDE_CODE, GUIDE_DECLARATIONS } from './shaders.js';
 
 const GuideEffect = GObject.registerClass(

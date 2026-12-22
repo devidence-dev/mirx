@@ -21,7 +21,7 @@ import {
     WHITE_ALPHAS,
     WHITE_BORDER_ALPHA,
 } from './tokens.js';
-import { COLORS, ICON_FILES, TOOLS, buttonFill, glassBrightness } from './toolbarModel.js';
+import { ICON_FILES, STYLE_BAR, TOP_BAR, buttonFill, glassBrightness } from './toolbarModel.js';
 
 const SPACING = 4;
 const SEPARATOR = 13;
@@ -109,28 +109,44 @@ const symbol = (name) => `${name}-symbolic.svg`;
 const button = (file, disabled = false) => ({ type: 'icon', file, length: BUTTON_SIZE, disabled });
 const separator = () => ({ type: 'separator', length: SEPARATOR });
 
+function topItem(item) {
+    switch (item.type) {
+        case 'tool':
+            return button(item.tool.icon);
+        case 'separator':
+            return separator();
+        case 'action':
+            // History is inert in the preview; close stays live.
+            return item.id === 'close' ? button(symbol(item.id)) : button(symbol(item.id), true);
+        default:
+            return item.pill
+                ? { type: 'pill', file: symbol(item.action), name: item.name, length: 88 }
+                : button(symbol(item.action));
+    }
+}
+
+function styleItem(item, settings) {
+    switch (item.type) {
+        case 'swatch':
+            return { type: 'swatch', color: item.hex, length: SWATCH_SIZE };
+        case 'separator':
+            return separator();
+        case 'step':
+            return { ...button(symbol(item.icon)), length: STEP_SIZE, step: true };
+        case 'size':
+            return { type: 'size', length: settings.perpendicular ? SIZE_CHIP.verticalHeight : SIZE_CHIP.width };
+        default:
+            return { ...button(symbol('gradient')), checked: settings.gradient };
+    }
+}
+
 function controls(settings) {
     const action = settings.primaryAction === 'save' ? 'save' : 'copy';
-    const other = action === 'save' ? 'copy' : 'save';
-    const main = [
-        ...TOOLS.map((tool) => button(tool.icon)),
-        separator(),
-        button(symbol('undo'), true),
-        button(symbol('redo'), true),
-        separator(),
-        button(symbol(other)),
-        button(symbol('close')),
-        { type: 'pill', file: symbol(action), name: action === 'copy' ? 'Copy' : 'Save', length: 88 },
-    ];
-    const style = [
-        ...COLORS.map(([color]) => ({ type: 'swatch', color, length: SWATCH_SIZE })),
-        separator(),
-        { ...button(symbol('minus')), length: STEP_SIZE, step: true },
-        { type: 'size', length: settings.perpendicular ? SIZE_CHIP.verticalHeight : SIZE_CHIP.width },
-        { ...button(symbol('plus')), length: STEP_SIZE, step: true },
-        separator(),
-        { ...button(symbol('gradient')), checked: settings.gradient },
-    ];
+    // Only the export button for the primary action shows as a pill; the other shows as an icon.
+    const main = TOP_BAR.filter((item) => item.type !== 'export' || item.pill === (item.action === action)).map(
+        topItem,
+    );
+    const style = STYLE_BAR.map((item) => styleItem(item, settings));
     return [main, style];
 }
 

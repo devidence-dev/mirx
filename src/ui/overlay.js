@@ -4,16 +4,17 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import { rectAt, handles, physicalRect } from '../core/geometry.js';
+import { rectAt } from '../core/geometry.js';
 import { textFont } from '../rendering/annotations.js';
 import { AlignmentGuides } from './alignmentGuides.js';
 import { AnnotationActors } from './annotationActors.js';
 import { cursorFor } from './cursorModel.js';
-import { decorationRect, DecorationActors } from './decorations.js';
+import { DecorationActors } from './decorations.js';
 import { ExportController } from './exportController.js';
 import { isCtrlKey, resolveKey } from './keyboardShortcuts.js';
 import { Magnifier } from './magnifier.js';
 import { GlassToolbar } from './glassToolbar.js';
+import { SelectionFrame } from './selectionFrame.js';
 import { TextEditSession } from './textEditSession.js';
 import { toolbarState } from './toolbarModel.js';
 import { Tooltip } from './tooltip.js';
@@ -53,13 +54,12 @@ export class Overlay {
             tooltip = (options) => new Tooltip(options),
             toolbar = (options) => new GlassToolbar(options),
             magnifier = (snap, w, h) => new Magnifier(snap, w, h),
+            textSession = (options) => new TextEditSession(options),
         } = parts;
         Object.assign(this, { snapshot, editor, onCancel, onExport, enterAction, toolbarAppearance, perfLog });
         this._busy = false;
         this._dragging = false;
         this._selectionDrag = false;
-        this._textSessionInstance = null;
-        this._pendingTextEdit = null;
         this._exportControllerInstance = null;
         this._grab = null;
         this._lastClick = null;
@@ -71,8 +71,11 @@ export class Overlay {
         this.actor = new St.Widget({ name: 'mirx-overlay', reactive: true, can_focus: true, width, height });
         this._capture = new Clutter.Actor({ content: snapshot.content, width, height });
         this.actor.add_child(this._capture);
-        this._shades = [0, 1, 2, 3].map(() => new St.Widget({ style_class: 'mirx-shade' }));
-        this._shades.forEach((shade) => {
+        this._selection = new SelectionFrame({
+            createActor: (options) => new St.Widget(options),
+            createLabel: (options) => new St.Label(options),
+        });
+        this._selection.shades.forEach((shade) => {
             this.actor.add_child(shade);
         });
         this._annotations = annotations({ snapshot, width, height });
@@ -88,21 +91,9 @@ export class Overlay {
         this.actor.add_child(this._annotationDecorations.actor);
         this._guides = guides(snapshot);
         this.actor.add_child(this._guides.actor);
-        // St draws box-shadow as a filled copy of the box, which would darken the whole selection,
-        // so the dark outer ring is its own 1 px bordered widget just outside the blue frame.
-        this._frameRing = new St.Widget({ style_class: 'mirx-frame-ring', visible: false });
-        this.actor.add_child(this._frameRing);
-        this._frame = new St.Widget({ style_class: 'mirx-frame', visible: false });
-        this.actor.add_child(this._frame);
-        this._handles = [0, 1, 2, 3, 4, 5, 6, 7].map(
-            () => new St.Widget({ style_class: 'mirx-handle', width: 10, height: 10, visible: false }),
-        );
-        this._handles.forEach((handle) => {
-            this.actor.add_child(handle);
+        this._selection.actors.forEach((actor) => {
+            this.actor.add_child(actor);
         });
-
-        this._dimensions = new St.Label({ style_class: 'mirx-dimensions', visible: false });
-        this.actor.add_child(this._dimensions);
         this._hint = new St.Label({
             text: 'Drag an area · Click: window or monitor · Ctrl+A: monitor · Esc: cancel',
             style_class: 'mirx-hint',
@@ -134,6 +125,22 @@ export class Overlay {
         this.actor.add_child(this._tooltip.actor);
         this._magnifier = magnifier(snapshot, width, height);
         this.actor.add_child(this._magnifier.actor);
+        this._textSession = textSession({
+            editor: this.editor,
+            parent: this.actor,
+            scale: () => this.editor.monitor?.scale ?? 1,
+            onRefresh: () => this._refresh(),
+            clearCtrlSelect: () => this.editor.setCtrlSelect(false),
+            createText: (properties, style) => {
+                const text = new Clutter.Text(properties);
+                text.set_font_description(textFont(style.width));
+                return text;
+            },
+            createContainer: (properties) => new St.Bin(properties),
+            side: () => ({ left: St.Side.LEFT, top: St.Side.TOP }),
+            escapeKey: Clutter.KEY_Escape,
+            onFinish: (commit) => this._finishText(commit),
+        });
         this._bindEvents();
     }
 
@@ -353,37 +360,9 @@ export class Overlay {
         this._refresh();
     }
 
+    // The text being edited, or null. Read-only: the session owns it.
     get _textEdit() {
-        return this._textSessionInstance?.current ?? this._pendingTextEdit ?? null;
-    }
-
-    set _textEdit(value) {
-        if (this._textSessionInstance) this._textSessionInstance.current = value;
-        else this._pendingTextEdit = value;
-    }
-
-    _textSession() {
-        if (!this._textSessionInstance) {
-            this._textSessionInstance = new TextEditSession({
-                editor: this.editor,
-                parent: this.actor,
-                scale: () => this.editor.monitor?.scale ?? 1,
-                onRefresh: () => this._refresh(),
-                clearCtrlSelect: () => this.editor.setCtrlSelect(false),
-                createText: (properties, style) => {
-                    const text = new Clutter.Text(properties);
-                    text.set_font_description(textFont(style.width));
-                    return text;
-                },
-                createContainer: (properties) => new St.Bin(properties),
-                side: () => ({ left: St.Side.LEFT, top: St.Side.TOP }),
-                escapeKey: Clutter.KEY_Escape,
-                onFinish: (commit) => this._finishText(commit),
-            });
-            this._textSessionInstance.current = this._pendingTextEdit ?? null;
-            this._pendingTextEdit = null;
-        }
-        return this._textSessionInstance;
+        return this._textSession.current;
     }
 
     _exportController() {
@@ -397,14 +376,11 @@ export class Overlay {
                 onExport: (action, done) => this.onExport(action, done),
                 prepareExport: () => this._annotations.prepareExport(),
                 hiddenActors: () => [
-                    ...this._shades,
+                    ...this._selection.shades,
                     this._annotationDecorations.actor,
                     this._draft.actor,
                     this._guides.actor,
-                    this._frameRing,
-                    this._frame,
-                    ...this._handles,
-                    this._dimensions,
+                    ...this._selection.actors,
                     this._hint,
                     this._error,
                     this._toolbar,
@@ -420,72 +396,19 @@ export class Overlay {
     }
 
     _textKey(symbol, enter, shift) {
-        return this._textSession().handleKey(symbol, enter, shift) ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+        return this._textSession.handleKey(symbol, enter, shift) ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
     }
 
     _startText(point, id = null) {
-        this._textSession().start(point, id);
+        this._textSession.start(point, id);
     }
 
     _finishText(commit) {
-        this._textSession().finish(commit);
+        this._textSession.finish(commit);
     }
 
     _export(action, start) {
         this._exportController().run(action, start);
-    }
-
-    _updateDecorations() {
-        let rect = decorationRect(this.editor);
-        if (rect && this.editor.monitor) {
-            // Snap to the physical pixel grid so outline edges match the export crop and never sit mid-pixel.
-            const scale = this.editor.monitor.scale ?? 1;
-            const p = physicalRect(rect, scale);
-            rect = { x: p.x / scale, y: p.y / scale, width: p.width / scale, height: p.height / scale };
-        }
-        const W = this.actor.width,
-            H = this.actor.height;
-        if (rect) {
-            const { x, y, width, height } = rect;
-            const bands = [
-                [0, 0, W, y],
-                [0, y + height, W, H - y - height],
-                [0, y, x, height],
-                [x + width, y, W - x - width, height],
-            ];
-            this._shades.forEach((shade, i) => {
-                const [sx, sy, sw, sh] = bands[i];
-                shade.set_position(sx, sy);
-                shade.set_size(Math.max(0, sw), Math.max(0, sh));
-                shade.show();
-            });
-            this._frame.set_position(x, y);
-            this._frame.set_size(width, height);
-            this._frame.show();
-            this._frameRing.set_position(x - 1, y - 1);
-            this._frameRing.set_size(width + 2, height + 2);
-            this._frameRing.show();
-        } else {
-            this._shades[0].set_position(0, 0);
-            this._shades[0].set_size(W, H);
-            this._shades[0].show();
-            this._shades.slice(1).forEach((shade) => {
-                shade.hide();
-            });
-            this._frame.hide();
-            this._frameRing.hide();
-        }
-        const selection = this.editor.selection;
-        if (selection) {
-            handles(selection).forEach(({ x, y }, i) => {
-                this._handles[i].set_position(x - 5, y - 5);
-                this._handles[i].show();
-            });
-        } else {
-            this._handles.forEach((handle) => {
-                handle.hide();
-            });
-        }
     }
 
     _refreshToolbar(selection, monitor) {
@@ -510,15 +433,7 @@ export class Overlay {
         const { selection, monitor } = this.editor;
         if (selection) {
             this._refreshToolbar(selection, monitor);
-            const physical = physicalRect(selection, monitor.scale);
-            this._dimensions.text = `${physical.width} × ${physical.height}`;
-            this._dimensions.show();
-            const [, w] = this._dimensions.get_preferred_width(-1);
-            const [, h] = this._dimensions.get_preferred_height(w);
-            this._dimensions.set_position(
-                Math.max(monitor.x, Math.min(selection.x, monitor.x + monitor.width - w)),
-                Math.max(monitor.y, selection.y - h - 4),
-            );
+            this._selection.showDimensions(selection, monitor);
             this._hint.hide();
         } else {
             this._placedFor = null;
@@ -550,7 +465,7 @@ export class Overlay {
         // The GPU mark supplies the capture crosshair; keep normal control and gesture cursors.
         const customCrosshair = cursor === 'crosshair' && aidVisible && pointerMonitor;
         this.actor.set_cursor_type(customCrosshair ? Clutter.CursorType.NONE : cursorType(cursor));
-        this._updateDecorations();
+        this._selection.update(this.editor, this.actor.width, this.actor.height);
         // Each repaint is a software render plus a GPU upload of the whole canvas, so the canvases
         // cover only what they draw and the committed layer repaints only when its content changes.
         const { annotations, draft } = this.editor;
