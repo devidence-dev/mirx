@@ -123,12 +123,19 @@ export const GlassToolbar = GObject.registerClass(
         }
 
         _styleDot() {
-            const side = Math.round(MAX_DOT * (this._factor ?? 1));
+            const slot = Math.round(MAX_DOT * (this._factor ?? 1));
+            const side = Math.max(1, Math.round((slot * Math.min(this._size ?? MAX_DOT, MAX_DOT)) / MAX_DOT));
             this._dot.style = `width: ${side}px; height: ${side}px; border-radius: 999px; background-color: ${this._ink};`;
-            this._dotSlot.style = `width: ${side}px; height: ${side}px;`;
+            this._dotSlot.style = `width: ${slot}px; height: ${slot}px;`;
         }
 
         setScale(percent) {
+            if (this._requestedSize === percent) return;
+            this._requestedSize = percent;
+            this._applySize(percent);
+        }
+
+        _applySize(percent) {
             const factor = percent / 100;
             if (this._factor === factor) return;
             this._factor = factor;
@@ -147,7 +154,10 @@ export const GlassToolbar = GObject.registerClass(
             const oldDiameter = Math.min(this._size ?? 0, MAX_DOT);
             this._size = size;
             this._syncLabel();
-            if (oldDiameter !== Math.min(size, MAX_DOT)) this._syncDot(120);
+            const diameter = Math.min(size, MAX_DOT);
+            if (oldDiameter === diameter) return;
+            this._styleDot();
+            this._syncDot(120, oldDiameter / diameter);
         }
 
         _syncLabel() {
@@ -155,13 +165,10 @@ export const GlassToolbar = GObject.registerClass(
             this._sizeLabel.text = this._perpendicular ? `${this._size}\npx` : `${this._size} px`;
         }
 
-        _syncDot(duration) {
-            animateScale(
-                this._dot,
-                Math.min(this._size, MAX_DOT) / MAX_DOT,
-                duration,
-                this._settings.enable_animations,
-            );
+        // The dot rests untransformed, so it is always drawn at its final size.
+        _syncDot(duration, from = 1) {
+            if (duration) this._dot.set_scale(from, from);
+            animateScale(this._dot, 1, duration, this._settings.enable_animations);
         }
 
         _changeSize(delta) {
@@ -263,20 +270,34 @@ export const GlassToolbar = GObject.registerClass(
                 const [, height] = surface.get_preferred_height(width);
                 return { width, height };
             };
-            const [main, style] = this._surfaces;
-            const layout = toolbarLayout(
-                selection,
-                monitor,
-                size(main),
-                size(style),
-                this._perpendicular,
-                GAP * displayScale,
-                BAR_GAP * displayScale * this._factor,
+            const measure = () => this._surfaces.map(size);
+            const arrange = ([main, style]) =>
+                toolbarLayout(
+                    selection,
+                    monitor,
+                    main,
+                    style,
+                    this._perpendicular,
+                    GAP * displayScale,
+                    BAR_GAP * displayScale * this._factor,
+                );
+            // Bars that do not fit get smaller CSS lengths, never an image-like shrink. Steps of 5% keep
+            // the value stable between placements, so the stylesheet is not swapped for pixel rounding.
+            const ratio = this._requestedSize / 100 / this._factor;
+            const wanted = arrange(measure().map((s) => ({ width: s.width * ratio, height: s.height * ratio }))).scale;
+            this._applySize(
+                wanted < 1 ? Math.max(5, Math.floor((this._requestedSize * wanted) / 5) * 5) : this._requestedSize,
             );
+            let layout = arrange(measure());
+            // Rounded CSS pixels can still be a hair too big: step down rather than transform.
+            while (layout.scale < 1 && this._factor > 0.3) {
+                this._applySize(Math.round(this._factor * 100) - 5);
+                layout = arrange(measure());
+            }
             this._styleSideName = layout.styleSide;
             this._surfaces.forEach((surface, i) => {
                 const { x, y } = i ? layout.style : layout.main;
-                // shortcut: bars that do not fit the monitor are shrunk as an image, so text gets soft (e.g. a vertical bar at 150% on a 768 px tall screen); upgrade by lowering the CSS size instead.
+                // 1 unless even the size above could not fit: a last resort that keeps the bars on screen.
                 surface.set_scale(layout.scale, layout.scale);
                 // Text on a fractional pixel renders smeared.
                 surface.set_position(Math.round(x), Math.round(y));

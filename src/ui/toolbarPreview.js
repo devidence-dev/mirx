@@ -21,7 +21,7 @@ import {
     WHITE_ALPHAS,
     WHITE_BORDER_ALPHA,
 } from './tokens.js';
-import { ICON_FILES, STYLE_BAR, TOP_BAR, buttonFill, glassBrightness } from './toolbarModel.js';
+import { STYLE_BAR, TOP_BAR, buttonFill, glassBrightness } from './toolbarModel.js';
 
 const SPACING = 4;
 const SEPARATOR = 13;
@@ -206,7 +206,7 @@ function drawControl(cr, item, x, y, ctx) {
             const top = y - BUTTON_SIZE / 2;
             fillRounded(cr, left, top, item.length, BUTTON_SIZE, BUTTON_SIZE / 2, [1, 1, 1, fill.rest]);
             strokeRounded(cr, left, top, item.length, BUTTON_SIZE, BUTTON_SIZE / 2, GLASS_BORDER);
-            icon(cr, icons.get(item.file), x - 22, y, SMALL_ICON_SIZE, WHITE);
+            icon(cr, icons(item.file, SMALL_ICON_SIZE), x - 22, y, SMALL_ICON_SIZE, WHITE);
             text(cr, item.name, x + 12, y, WHITE, true);
             break;
         }
@@ -216,7 +216,7 @@ function drawControl(cr, item, x, y, ctx) {
         case 'size':
             drawSize(cr, x, y, vertical, settings);
             break;
-        default:
+        default: {
             if (item.checked)
                 fillRounded(cr, x - BUTTON_SIZE / 2, y - BUTTON_SIZE / 2, BUTTON_SIZE, BUTTON_SIZE, BUTTON_SIZE / 2, [
                     1,
@@ -241,14 +241,9 @@ function drawControl(cr, item, x, y, ctx) {
                     [1, 1, 1, 0.26],
                 );
             }
-            icon(
-                cr,
-                icons.get(item.file),
-                x,
-                y,
-                item.step ? SMALL_ICON_SIZE : ICON_SIZE,
-                item.disabled ? DISABLED : WHITE,
-            );
+            const size = item.step ? SMALL_ICON_SIZE : ICON_SIZE;
+            icon(cr, icons(item.file, size), x, y, size, item.disabled ? DISABLED : WHITE);
+        }
     }
 }
 
@@ -293,7 +288,7 @@ function drawBar(cr, box, items, vertical, sample, settings, icons) {
     }
 }
 
-function drawPreview(cr, width, height, settings, icons) {
+function drawPreview(cr, width, height, settings, raster, density = 1) {
     const background = { x: 0, y: 0, width, height };
     cr.save();
     rounded(cr, 0, 0, width, height, 12);
@@ -320,6 +315,8 @@ function drawPreview(cr, width, height, settings, icons) {
     const ty = (height - groupHeight * scale) / 2;
     cr.translate(tx, ty);
     cr.scale(scale, scale);
+    // Icons are rasterised from their SVG at the exact device size they are painted at.
+    const icons = (file, size) => raster(file, Math.max(1, Math.ceil(size * scale * density)));
     const sample = { x: -tx / scale, y: -ty / scale, width: width / scale, height: height / scale };
     const selectionHeight = 60;
     cr.setSourceRGBA(1, 1, 1, 0.9);
@@ -340,13 +337,17 @@ function drawPreview(cr, width, height, settings, icons) {
 }
 
 export function createToolbarPreview(iconDir, initial) {
-    const icons = new Map(
-        ICON_FILES.map((file) => [file, GdkPixbuf.Pixbuf.new_from_file_at_scale(`${iconDir}/${file}`, 84, 84, true)]),
-    );
+    const cache = new Map();
+    const raster = (file, pixels) => {
+        const key = `${file}@${pixels}`;
+        if (!cache.has(key))
+            cache.set(key, GdkPixbuf.Pixbuf.new_from_file_at_scale(`${iconDir}/${file}`, pixels, pixels, true));
+        return cache.get(key);
+    };
     const actor = new Gtk.DrawingArea({ hexpand: true });
     let settings = initial;
     actor.set_draw_func((_area, cr, width, height) => {
-        drawPreview(cr, width, height, settings, icons);
+        drawPreview(cr, width, height, settings, raster, actor.get_scale_factor());
     });
     const update = (value) => {
         settings = value;

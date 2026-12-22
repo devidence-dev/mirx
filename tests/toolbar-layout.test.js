@@ -148,10 +148,10 @@ class Surface extends Actor {
         this.radius = factor;
     }
     get_preferred_width() {
-        return [0, this.bar.orientation === 1 ? 60 : 760];
+        return [0, (this.bar.orientation === 1 ? 60 : 760) * (this.radius ?? 1)];
     }
     get_preferred_height() {
-        return [0, this.bar.orientation === 1 ? 540 : 60];
+        return [0, (this.bar.orientation === 1 ? 540 : 60) * (this.radius ?? 1)];
     }
 }
 
@@ -301,8 +301,8 @@ test('setters update state without emitting and the primary action changes visib
     assert.equal(toolbar._sizeLabel.text, '30 px');
     assert.match(toolbar._dot.style, /width: 16px; height: 16px;.*#0088ff/);
     toolbar.setSize(5);
-    assert.match(toolbar._dot.style, /width: 16px; height: 16px/);
-    assert.equal(toolbar._dot.scale_x, 5 / 16);
+    assert.match(toolbar._dot.style, /width: 5px; height: 5px/);
+    assert.equal(toolbar._dot.scale_x, 1);
     toolbar.setGradient(true);
     assert.equal(toolbar._gradient.checked, true);
     toolbar.setSizeSensitive(false);
@@ -377,14 +377,15 @@ test('placement centres below or above, falls inside, clamps left and shrinks un
     assert.deepEqual(main.position, [120, 658]);
     toolbar.placeFor({ ...selection, x: 0 }, monitor);
     assert.deepEqual(main.position, [12, 312]);
+    // A monitor too narrow for the bars gets smaller CSS lengths, not an image-like shrink.
     const small = { x: 1000, y: 100, width: 404, height: 400 };
     toolbar.placeFor(small, small);
-    assert.deepEqual(main.scale, [0.5, 0.5]);
+    assert.equal(main.radius, 0.5);
+    assert.deepEqual(main.scale, [1, 1]);
     assert.deepEqual(main.pivot, [0, 0]);
-    assert.deepEqual(main.position, [1012, 423]);
-    assert.deepEqual(style.position, [1012, 458]);
-    assert.equal(main.syncs, 5);
-    assert.equal(style.syncs, 5);
+    toolbar.placeFor(selection, monitor);
+    assert.equal(main.radius, 1, 'a monitor with room restores the requested size');
+    assert.deepEqual(main.position, [120, 312]);
 });
 
 test('perpendicular layout puts the style bar on a vertical edge of the selection', () => {
@@ -410,12 +411,13 @@ test('perpendicular layout puts the style bar on a vertical edge of the selectio
     ]);
     const monitor = { x: 0, y: 0, width: 1000, height: 800 };
     toolbar.placeFor({ x: 100, y: 100, width: 300, height: 300 }, monitor);
-    assert.deepEqual(main.position, [12, 412]);
-    assert.deepEqual(style.position, [412, 0 + 12]);
+    // The bars cannot sit side by side here, so both get smaller until neither covers the other.
+    assert.ok(main.radius < 1);
+    assert.ok(style.position[1] + 540 * style.radius <= main.position[1]);
     assert.equal(tips.get(toolbar._gradient).side(), 'right');
     toolbar.placeFor({ x: 600, y: 100, width: 390, height: 300 }, monitor);
     assert.equal(tips.get(toolbar._gradient).side(), 'left');
-    assert.equal(style.position[0], 600 - 12 - 60);
+    assert.equal(style.position[0], 600 - 12 - 60 * style.radius);
     toolbar.setLayout(false);
     assert.equal(toolbar._sizeLabel.text, '3 px');
     assert.deepEqual(style.bar.children, controls);
@@ -530,7 +532,10 @@ test('width dot maintains a fixed slot and only changes scale when the capped di
     const { toolbar } = make();
     toolbar.placeFor(animationSelection, animationMonitor);
     toolbar.setSize(7);
-    assert.equal(toolbar._dot.eases.at(-1).scale_x, 7 / 16);
+    // Drawn at the new size; the ease starts at the old/new ratio and always rests at 1.
+    assert.match(toolbar._dot.style, /width: 7px; height: 7px;/);
+    assert.equal(toolbar._dot.eases.at(-1).fromScale, 3 / 7);
+    assert.equal(toolbar._dot.eases.at(-1).scale_x, 1);
     assert.equal(toolbar._dot.eases.at(-1).duration, 120);
     assert.equal(toolbar._sizeLabel.text, '7 px');
     assert.match(toolbar._sizeContent.children[0].style, /width: 16px; height: 16px;/);
@@ -558,7 +563,7 @@ test('reduced motion settles running transitions and subsequent feedback immedia
     settings.enable_animations = false;
     settings.emit('notify::enable-animations');
     assert.equal(main.opacity, 255);
-    assert.equal(toolbar._dot.scale_x, 0.5);
+    assert.equal(toolbar._dot.scale_x, 1);
     assert.equal(green.child.scale_x, 1.08);
     assert.ok(green.child.removedTransitions.includes('scale-x'));
 
@@ -572,7 +577,8 @@ test('reduced motion settles running transitions and subsequent feedback immedia
     assert.equal(green.child.scale_x, 1.08);
     assert.equal(green.child.eases.length, count);
     toolbar.setSize(4);
-    assert.equal(toolbar._dot.scale_x, 0.25);
+    assert.match(toolbar._dot.style, /width: 4px; height: 4px;/);
+    assert.equal(toolbar._dot.scale_x, 1);
     toolbar.hide();
     toolbar.placeFor(animationSelection, animationMonitor);
     assert.equal(main.eases.length, 1);
@@ -688,4 +694,21 @@ test('the toolbar size is applied to real lengths, loaded once per size, and kep
     assert.deepEqual(loads, ['mirx-scale-150', 'mirx-scale-70']);
     toolbar.emit('destroy');
     assert.deepEqual([...loaded], ['mirx-scale-70']);
+});
+
+test('a vertical style bar never covers the main bar, even when the monitor is short', () => {
+    const monitor = { x: 0, y: 0, width: 1720, height: 720 };
+    const main = { width: 1000, height: 82 };
+    const style = { width: 82, height: 690 };
+    for (const x of [0, 200, 700, 1300]) {
+        const selection = { x, y: 50, width: 400, height: 400 };
+        const layout = toolbarLayout(selection, monitor, main, style, true, 12, 10);
+        const k = layout.scale;
+        const apart =
+            layout.style.x >= layout.main.x + main.width * k ||
+            layout.style.x + style.width * k <= layout.main.x ||
+            layout.style.y >= layout.main.y + main.height * k ||
+            layout.style.y + style.height * k <= layout.main.y;
+        assert.ok(apart, `bars overlap for a selection at x=${x}: ${JSON.stringify(layout)}`);
+    }
 });

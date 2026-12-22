@@ -32,15 +32,30 @@ function stackedLayout(selection, bounds, main, style, gap, barGap) {
     };
 }
 
+// Below this the bars are unreadable, so an overlap is the lesser problem.
+const MIN_PERPENDICULAR_SCALE = 0.3;
+
+// Shrinks until the style bar covers none of the main bar's buttons.
 function perpendicularLayout(selection, bounds, main, style, gap) {
     const { left, top, right, bottom } = bounds;
-    const scale = Math.min(
+    let scale = Math.min(
         1,
         (right - left) / main.width,
         (bottom - top) / main.height,
         (right - left) / style.width,
         (bottom - top) / style.height,
     );
+    let layout = placePerpendicular(selection, bounds, main, style, gap, scale);
+    while (layout.overlaps && scale > MIN_PERPENDICULAR_SCALE) {
+        scale *= 0.95;
+        layout = placePerpendicular(selection, bounds, main, style, gap, scale);
+    }
+    const { overlaps: _overlaps, ...placed } = layout;
+    return placed;
+}
+
+function placePerpendicular(selection, bounds, main, style, gap, scale) {
+    const { left, top, right, bottom } = bounds;
     const [mw, mh, sw, sh] = [main.width, main.height, style.width, style.height].map((n) => n * scale);
     const mainPos = {
         x: clamp(selection.x + (selection.width - mw) / 2, left, right - mw),
@@ -57,12 +72,14 @@ function perpendicularLayout(selection, bounds, main, style, gap) {
     }
     const fits = high - low >= sh;
     const y = fits ? clamp(selection.y + (selection.height - sh) / 2, low, high - sh) : low;
-    // No vertical room beside the main bar: slide it out of the style bar's column when that clears it.
+    // No vertical room beside the main bar: move it out of the style bar's column, on either side.
     if (shared && !fits) {
-        const slid = styleSide === 'left' ? x + sw + gap : x - gap - mw;
-        if (slid >= left && slid + mw <= right) mainPos.x = slid;
+        const sides = [x - gap - mw, x + sw + gap];
+        if (styleSide === 'left') sides.reverse();
+        mainPos.x = sides.find((slid) => slid >= left && slid + mw <= right) ?? mainPos.x;
     }
-    return { scale, styleSide, main: mainPos, style: { x, y } };
+    const overlaps = x < mainPos.x + mw && x + sw > mainPos.x && y < mainPos.y + mh && y + sh > mainPos.y;
+    return { scale, styleSide, main: mainPos, style: { x, y }, overlaps };
 }
 
 // Place the two measured bars. Parallel: one stacked group beside the

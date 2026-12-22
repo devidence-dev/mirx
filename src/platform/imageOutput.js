@@ -116,7 +116,7 @@ export class ImageOutput {
         };
     }
 
-    render() {
+    async render() {
         throw new Error('render() must be implemented by a subclass');
     }
 

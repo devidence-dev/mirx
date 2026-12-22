@@ -22,9 +22,10 @@ const RoundedMask = GObject.registerClass(
             this.add_glsl_snippet(Cogl.SnippetHook.FRAGMENT, ROUNDED_MASK_DECLARATIONS, ROUNDED_MASK_CODE, false);
         }
 
-        setGeometry(width, height, radius) {
+        setGeometry(width, height, radius, pixels) {
             this.set_uniform_float(this.get_uniform_location('size'), 2, [width, height]);
             this.set_uniform_float(this.get_uniform_location('radius'), 1, [radius]);
+            this.set_uniform_float(this.get_uniform_location('pixels'), 1, [pixels]);
             this.queue_repaint();
         }
     },
@@ -55,7 +56,7 @@ const RoundedClip = GObject.registerClass(
             this._child.allocate(
                 new Clutter.ActorBox({ x1: -this._pad, y1: -this._pad, x2: w + this._pad, y2: h + this._pad }),
             );
-            this._mask.setGeometry(w, h, Math.min(this._radius, w / 2, h / 2));
+            this._mask.setGeometry(w, h, Math.min(this._radius, w / 2, h / 2), this.get_resource_scale());
         }
     },
 );
