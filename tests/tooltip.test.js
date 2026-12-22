@@ -58,16 +58,22 @@ class Actor {
         this.visible = false;
     }
     ease(props) {
+        this.easeCalls = (this.easeCalls ?? 0) + 1;
         this.duration = props.duration;
         this.opacity = props.opacity;
         props.onComplete?.();
     }
-    remove_all_transitions() {}
+    remove_transition(name) {
+        this.removedTransitions = [...(this.removedTransitions ?? []), name];
+    }
+    remove_all_transitions() {
+        this.removedAllTransitions = (this.removedAllTransitions ?? 0) + 1;
+    }
     destroy() {
         this.destroyed = true;
     }
 }
-test('tooltip delay, cancellation, flip, press and destruction', () => {
+function loadTooltip(enableAnimations = true) {
     let next = 0;
     const timers = new Map();
     const GLib = {
@@ -83,9 +89,13 @@ test('tooltip delay, cancellation, flip, press and destruction', () => {
     const source = `${readFileSync(new URL('../src/ui/tooltip.js', import.meta.url), 'utf8')
         .replace(/^import .*;\n/gm, '')
         .replace('export class Tooltip', 'class Tooltip')}\nthis.Tooltip = Tooltip;`;
-    const context = { GLib, St: { Label: Actor } };
+    const context = { GLib, St: { Label: Actor, Settings: { get: () => ({ enable_animations: enableAnimations }) } } };
     vm.runInNewContext(source, context);
-    const tooltip = new context.Tooltip({ monitor: { x: 0, y: 0, width: 100, height: 100 } });
+    return { Tooltip: context.Tooltip, GLib, timers };
+}
+test('tooltip delay, cancellation, flip, press and destruction', () => {
+    const { Tooltip, GLib, timers } = loadTooltip(true);
+    const tooltip = new Tooltip({ monitor: { x: 0, y: 0, width: 100, height: 100 } });
     const widget = new Actor();
     tooltip.attach(widget, 'Rectangle (R)', 'above');
     widget.hover = true;
@@ -170,4 +180,73 @@ test('tooltip delay, cancellation, flip, press and destruction', () => {
     assert.equal(widget.signals.size, 0);
     assert.equal(lower.signals.size, 0);
     assert.equal(vertical.signals.size, 0);
+});
+
+test('tooltip respects system animations preference and cancels pending transitions', () => {
+    let animations = false;
+    const { Tooltip, timers } = loadTooltip(false);
+    const tooltip = new Tooltip({
+        monitor: { x: 0, y: 0, width: 100, height: 100 },
+        animationsEnabled: () => animations,
+    });
+    const widget = new Actor();
+    tooltip.attach(widget, 'Hint', 'above');
+
+    const flushTimer = () => {
+        const fn = [...timers.values()][0];
+        timers.clear();
+        fn();
+    };
+
+    // (a) Animations disabled: show and hide happen immediately without calling ease.
+    widget.hover = true;
+    widget.emit('notify::hover');
+    flushTimer();
+    assert.equal(tooltip.actor.visible, true);
+    assert.equal(tooltip.actor.opacity, 255);
+    assert.equal(tooltip.actor.easeCalls ?? 0, 0);
+    assert.deepEqual(tooltip.actor.removedTransitions, ['opacity']);
+
+    const beforeFirstHide = tooltip.actor.removedAllTransitions;
+    widget.hover = false;
+    widget.emit('notify::hover');
+    assert.equal(tooltip.actor.visible, false);
+    assert.equal(tooltip.actor.opacity, 0);
+    assert.equal(tooltip.actor.easeCalls ?? 0, 0);
+    assert.deepEqual(tooltip.actor.removedTransitions, ['opacity', 'opacity']);
+    assert.equal(tooltip.actor.removedAllTransitions, beforeFirstHide + 1);
+
+    // (b) Animations enabled (checked dynamically): show uses 150 ms, hide uses 100 ms.
+    animations = true;
+    widget.hover = true;
+    widget.emit('notify::hover');
+    flushTimer();
+    assert.equal(tooltip.actor.visible, true);
+    assert.equal(tooltip.actor.opacity, 255);
+    assert.equal(tooltip.actor.duration, 150);
+    assert.equal(tooltip.actor.easeCalls, 1);
+
+    widget.hover = false;
+    widget.emit('notify::hover');
+    assert.equal(tooltip.actor.visible, false);
+    assert.equal(tooltip.actor.opacity, 0);
+    assert.equal(tooltip.actor.duration, 100);
+    assert.equal(tooltip.actor.easeCalls, 2);
+
+    // (c) Hiding mid-transition cancels the pending transition.
+    tooltip.actor.ease = (props) => {
+        tooltip.actor.easeCalls += 1;
+        tooltip.actor.pending = props;
+    };
+    widget.hover = true;
+    widget.emit('notify::hover');
+    flushTimer();
+    const beforeHide = tooltip.actor.removedAllTransitions;
+    animations = false;
+    widget.hover = false;
+    widget.emit('notify::hover');
+    assert.equal(tooltip.actor.removedAllTransitions, beforeHide + 1);
+    assert.deepEqual(tooltip.actor.removedTransitions.at(-1), 'opacity');
+    assert.equal(tooltip.actor.opacity, 0);
+    assert.equal(tooltip.actor.visible, false);
 });

@@ -17,12 +17,15 @@ The capture toolbar is one dark card whose blur samples the live stage, so it ne
 - A new 24 × 24 symbolic icon set replaces the 16 × 16 toolbar icons; Copy and Save no longer use theme icons.
 - The half-circle button keeps its real name and behavior: **Gradient**.
 - Add a Toolbar preferences page with a live synthetic preview, a 0–100% glass-translucency slider, and an optional perpendicular style bar. The main bar remains horizontal and the style bar forms a right angle at its right end.
-- Holding Ctrl selects, moves and resizes annotations with any tool without changing it; moving or resizing the capture box by dragging is one undo step; a "Button highlight" setting (`toolbar-button-opacity`, default 28%) sets the fill of the width buttons, the selected tool, the active gradient toggle and the Copy/Save pill.
+- Holding Ctrl selects, moves and resizes annotations with any tool without changing it, and releasing Ctrl deselects (the Select tool keeps its selection); moving or resizing the capture box by dragging is one undo step (arrow-key nudges are not).
+- Add a "Button highlight" setting (`toolbar-button-opacity`, default 28%) that sets the translucent white fill of the width buttons, the selected tool, the active gradient toggle and the Copy/Save pill, including their hover and pressed states.
+- Tooltips can open at the side of a control, so the perpendicular style bar shows them to its right or left.
+- The violet gradient ramp is retuned (earlier start, wider sweep) so the Violet swatch dot and annotations keep a visible gradient.
 - The old toolbar module, its styles and unused icons are removed.
 
 Unchanged: tool ids, order and hotkeys; the seven annotation colours and their names; width range 1–30 with step 1 and per-tool memory; disabled width buttons when nothing can be sized; tooltips; Enter, copy, save and cancel; exclusion of the toolbar from exports.
 
-Out of scope: new tools, palette or width-range changes, Spanish UI strings, keyboard navigation redesign, unrelated preference changes, and any change to editor, history or export logic.
+Out of scope: new tools, palette or width-range changes, Spanish UI strings, keyboard navigation redesign, unrelated preference changes, and any change to export logic. Editor and history changes are limited to the Ctrl select mode and the capture-box undo step.
 
 ## Capabilities
 
@@ -36,7 +39,7 @@ None.
 
 ## Impact
 
-- Code: new `src/ui/glassSurface.js` and `src/ui/glassToolbar.js`; `src/ui/overlay.js` wiring; `src/ui/shaders.js` (rounded mask shader); `src/ui/toolbarModel.js` (`ICON_FILES`, drop `ROW_GROUPS`); remove `src/ui/toolbar.js`.
+- Code: new `src/ui/glassSurface.js`, `src/ui/glassToolbar.js` and `src/ui/toolbarPreview.js`; `src/ui/overlay.js` wiring (including Control key handling); `src/ui/shaders.js` (rounded mask shader); `src/ui/toolbarModel.js` (palette, layout, `buttonFill`, `ICON_FILES`, drop `ROW_GROUPS`); `src/ui/tooltip.js` (side placement); `src/core/editor.js` and `src/core/history.js` (Ctrl select flag, capture-box history entries, `canUndo`/`canRedo`); `src/rendering/actorGeometry.js` (violet gradient); `src/platform/appearanceSettings.js`; remove `src/ui/toolbar.js`.
 - Assets: `icons/tools/` replaced by the Vidrio icon set; `stylesheet.css` merged.
 - Tests: toolbar layout, stylesheet, icons, packaging, palette and overlay stubs.
-- Preferences: add `toolbar-translucency` and `toolbar-perpendicular` to the schema, a Toolbar page in `prefs.js`, and a GTK preview using the existing symbolic icons. No new dependencies.
+- Preferences: add `toolbar-translucency`, `toolbar-perpendicular` and `toolbar-button-opacity` to the schema, a Toolbar page in `prefs.js` with two percent sliders and a switch, and a GTK preview using the existing symbolic icons. No new dependencies.

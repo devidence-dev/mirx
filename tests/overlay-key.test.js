@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import { snapToGrid } from '../src/core/geometry.js';
-import { toolForKey, TOOLS } from '../src/ui/toolbarModel.js';
+import { ExportController } from '../src/ui/exportController.js';
+import { isCtrlKey, resolveKey } from '../src/ui/keyboardShortcuts.js';
+import { TextEditSession } from '../src/ui/textEditSession.js';
+import { toolbarState, TOOLS } from '../src/ui/toolbarModel.js';
 
 const source = `${readFileSync(new URL('../src/ui/overlay.js', import.meta.url), 'utf8')
     .replace(/^import [^;]*;\n/gm, '')
@@ -37,11 +40,23 @@ function fixture({ action = 'copy', timed = true, selection = true } = {}) {
         keysym_to_unicode: (symbol) => (symbol < 256 ? symbol : 0),
         ModifierType: { CONTROL_MASK: 1, MOD1_MASK: 2, SUPER_MASK: 4, META_MASK: 8, SHIFT_MASK: 16 },
     };
+    const stageHandlers = new Map();
+    const stage = {
+        key_focus: null,
+        connect(name, cb) {
+            stageHandlers.set(name, cb);
+            return stageHandlers.size;
+        },
+    };
     const Overlay = vm.runInNewContext(source, {
         Clutter,
-        toolForKey,
+        ExportController,
+        TextEditSession,
+        isCtrlKey,
+        resolveKey,
+        toolbarState,
         snapToGrid,
-        global: { focus_manager: { navigate_from_event: () => false } },
+        global: { stage, focus_manager: { navigate_from_event: () => false } },
         GLib: {
             get_monotonic_time() {
                 calls.push('clock');
@@ -114,6 +129,8 @@ function fixture({ action = 'copy', timed = true, selection = true } = {}) {
         calls,
         event,
         Clutter,
+        stage,
+        stageHandlers,
         deliver() {
             now += 2000;
             complete?.();
@@ -263,4 +280,35 @@ test('holding and releasing Control_L or Control_R toggles ctrlSelect without br
     f.calls.length = 0;
     f.view._key(f.event(f.Clutter.KEY_z, f.Clutter.ModifierType.CONTROL_MASK | f.Clutter.ModifierType.SHIFT_MASK));
     assert.deepEqual(f.calls, ['redo', 'refresh']);
+});
+
+test('notify::key-focus clears ctrlSelect only when focus leaves the overlay actor', () => {
+    const { view, calls, stage, stageHandlers } = fixture({ timed: false });
+    const inside = {};
+    const outside = {};
+    const actorHandlers = new Map();
+    view.actor = {
+        visible: true,
+        connect: (name, cb) => actorHandlers.set(name, cb),
+        contains: (node) => node === inside,
+    };
+    view.editor.ctrlSelect = true;
+    view.editor.setCtrlSelect = (on) => {
+        view.editor.ctrlSelect = on;
+        calls.push(['ctrlSelect', on]);
+    };
+    view._bindEvents();
+    const onFocus = stageHandlers.get('notify::key-focus');
+    stage.key_focus = inside;
+    onFocus();
+    assert.equal(view.editor.ctrlSelect, true);
+    assert.deepEqual(calls, []);
+    stage.key_focus = outside;
+    onFocus();
+    assert.deepEqual(calls, [['ctrlSelect', false], 'refresh']);
+    calls.length = 0;
+    view.editor.ctrlSelect = true;
+    stage.key_focus = null;
+    onFocus();
+    assert.deepEqual(calls, [['ctrlSelect', false], 'refresh']);
 });

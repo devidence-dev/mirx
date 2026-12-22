@@ -2,10 +2,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
-import { Editor, supportsGradient } from '../src/core/editor.js';
+import { Editor } from '../src/core/editor.js';
 import { rectAt, handles, physicalRect, snapToGrid } from '../src/core/geometry.js';
 import { decorationRect } from '../src/ui/decorations.js';
 import { cursorFor } from '../src/ui/cursorModel.js';
+import { ExportController } from '../src/ui/exportController.js';
+import { isCtrlKey, resolveKey } from '../src/ui/keyboardShortcuts.js';
+import { TextEditSession } from '../src/ui/textEditSession.js';
+import { toolbarState } from '../src/ui/toolbarModel.js';
 
 class Actor {
     constructor(properties = {}) {
@@ -131,6 +135,18 @@ class ToolbarStub extends Actor {
     setHistory(canUndo, canRedo) {
         this.history = [canUndo, canRedo];
     }
+    sync(state) {
+        this.setTool(state.tool);
+        this.setInk(state.ink);
+        this.setSize(state.size);
+        this.setSizeSensitive(state.sizeSensitive);
+        this.setGradient(state.gradient);
+        this.setPrimaryAction(state.primaryAction);
+        this.setHistory(state.canUndo, state.canRedo);
+        if (state.perpendicular !== undefined) this.setLayout(state.perpendicular);
+        if (state.translucency !== undefined) this.setTranslucency(state.translucency);
+        if (state.buttonOpacity !== undefined) this.setButtonOpacity(state.buttonOpacity);
+    }
     placeFor(selection, monitor) {
         this.placements.push({ selection, monitor });
         this.show();
@@ -183,6 +199,10 @@ function fixture() {
         GLib: {},
         Shell: {},
         St: { Widget: Actor, Label: Actor, Bin, Side: { LEFT: 0, TOP: 1 } },
+        isCtrlKey,
+        resolveKey,
+        ExportController,
+        TextEditSession,
         global: {
             get_pointer: () => [10, 20],
             stage,
@@ -197,7 +217,7 @@ function fixture() {
         AnnotationActors: Stub,
         DecorationActors: Stub,
         GlassToolbar: ToolbarStub,
-        supportsGradient,
+        toolbarState,
         Tooltip: Stub,
         Magnifier: Aid,
         AlignmentGuides: Aid,

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
-import { normalizeAppearance } from '../src/core/editor.js';
+import { WIDTH_RANGE, normalizeAppearance } from '../src/core/editor.js';
+import { COLORS } from '../src/core/palette.js';
 import { readAppearance, readToolbarAppearance } from '../src/platform/appearanceSettings.js';
 import { DEFAULT_BUTTON_OPACITY, DEFAULT_TRANSLUCENCY } from '../src/ui/toolbarModel.js';
 
@@ -15,6 +16,19 @@ test('toolbar settings default to parallel bars and the original glass appearanc
         /<key name="toolbar-button-opacity" type="i"><range min="0" max="100"\/><default>28<\/default><summary>Toolbar button highlight opacity \(percent\)<\/summary><\/key>/,
     );
     assert.match(schema, /<key name="toolbar-perpendicular" type="b"><default>false<\/default>/);
+});
+
+test('default-width schema range matches WIDTH_RANGE', () => {
+    const match = schema.match(/<key name="default-width" type="i"><range min="(\d+)" max="(\d+)"\/>/);
+    assert.ok(match, 'default-width range missing from gschema');
+    assert.equal(Number(match[1]), WIDTH_RANGE.min);
+    assert.equal(Number(match[2]), WIDTH_RANGE.max);
+});
+
+test('default-color schema default matches COLORS[0][0]', () => {
+    const match = schema.match(/<key name="default-color" type="s"><default>'([^']+)'<\/default>/);
+    assert.ok(match, 'default-color default missing from gschema');
+    assert.equal(match[1], COLORS[0][0]);
 });
 
 class Widget {
@@ -87,6 +101,7 @@ test('toolbar settings controls and preview synchronize through GSettings', () =
             PositionType: { RIGHT: 0 },
             Align: { CENTER: 0 },
         },
+        WIDTH_RANGE,
         normalizeAppearance,
         DEFAULT_BUTTON_OPACITY,
         DEFAULT_TRANSLUCENCY,

@@ -5,9 +5,7 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 import { glassBrightness } from './toolbarModel.js';
 import { ROUNDED_MASK_DECLARATIONS, ROUNDED_MASK_CODE } from './shaders.js';
-
-const BLUR_RADIUS = 30;
-const CORNER_RADIUS = 30;
+import { BLUR_RADIUS, CORNER_RADIUS } from './tokens.js';
 
 export function backdropTransform(surfaceX, surfaceY, captureX, captureY, scale, pad) {
     return {

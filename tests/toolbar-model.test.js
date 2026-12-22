@@ -8,6 +8,7 @@ import {
     buttonFill,
     glassBrightness,
     toolbarLayout,
+    toolbarState,
     toolForKey,
     tooltipText,
 } from '../src/ui/toolbarModel.js';
@@ -91,4 +92,87 @@ test('right-angle layout keeps the main bar on the horizontal edge and the style
     assert.ok(
         shrunk.style.y >= small.y + 12 && shrunk.style.y + 500 * shrunk.scale <= small.y + small.height - 12 + 1e-9,
     );
+});
+
+test('toolbarState reflects selected annotation, fallback defaults, sizeTarget, and appearance', () => {
+    const baseEditor = {
+        tool: 'arrow',
+        style: { color: '#ff0000', width: 4, gradient: false },
+        fallbackWidth: 2,
+        sizeTarget: 'arrow',
+        selectedId: null,
+        annotations: [],
+        history: { canUndo: true, canRedo: false },
+    };
+
+    // No selection, no appearance
+    assert.deepEqual(toolbarState(baseEditor), {
+        tool: 'arrow',
+        ink: '#ff0000',
+        size: 4,
+        sizeSensitive: true,
+        gradient: false,
+        primaryAction: 'copy',
+        canUndo: true,
+        canRedo: false,
+        perpendicular: undefined,
+        translucency: undefined,
+        buttonOpacity: undefined,
+    });
+
+    // No sizeTarget falls back to fallbackWidth and sizeSensitive: false
+    const noTarget = { ...baseEditor, sizeTarget: null, history: { canUndo: false, canRedo: true } };
+    const noTargetState = toolbarState(noTarget, {
+        perpendicular: true,
+        translucency: 70,
+        buttonOpacity: 35,
+        primaryAction: 'save',
+    });
+    assert.deepEqual(noTargetState, {
+        tool: 'arrow',
+        ink: '#ff0000',
+        size: 2,
+        sizeSensitive: false,
+        gradient: false,
+        primaryAction: 'save',
+        canUndo: false,
+        canRedo: true,
+        perpendicular: true,
+        translucency: 70,
+        buttonOpacity: 35,
+    });
+
+    // Selected annotation supporting gradient overrides ink, size, and gradient
+    const selectedEditor = {
+        ...baseEditor,
+        selectedId: 7,
+        annotations: [{ id: 7, type: 'rectangle', color: '#0088ff', width: 9, gradient: true }],
+    };
+    const selectedState = toolbarState(
+        selectedEditor,
+        { perpendicular: false, translucency: 80, buttonOpacity: 28 },
+        'save',
+    );
+    assert.deepEqual(selectedState, {
+        tool: 'arrow',
+        ink: '#0088ff',
+        size: 9,
+        sizeSensitive: true,
+        gradient: true,
+        primaryAction: 'save',
+        canUndo: true,
+        canRedo: false,
+        perpendicular: false,
+        translucency: 80,
+        buttonOpacity: 28,
+    });
+
+    // Selected annotation without gradient support falls back to editor.style.gradient
+    const textSelected = {
+        ...baseEditor,
+        style: { color: '#ff0000', width: 4, gradient: true },
+        selectedId: 8,
+        annotations: [{ id: 8, type: 'text', color: '#ffffff', width: 16, gradient: false }],
+    };
+    assert.equal(toolbarState(textSelected).gradient, true);
 });

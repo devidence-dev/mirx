@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { COLORS } from '../src/ui/toolbarModel.js';
 import {
     arrowBounds,
     arrowUniforms,
@@ -256,10 +256,7 @@ const hueOf = ([r, g, b]) => {
     return h * 60;
 };
 
-const paletteOf = () => {
-    const toolbar = readFileSync(new URL('../src/ui/toolbarModel.js', import.meta.url), 'utf8');
-    return [...toolbar.matchAll(/\['(#[0-9a-f]{6})', '([^']+)'/g)].map((m) => ({ hex: m[1], name: m[2] }));
-};
+const paletteOf = () => COLORS.map(([hex, name]) => ({ hex, name }));
 const lightnessOf = ([r, g, b]) => (Math.max(r, g, b) + Math.min(r, g, b)) / 2;
 
 test('gradient shades sweep the hue towards pink or violet', () => {

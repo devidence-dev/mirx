@@ -3,6 +3,10 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import { cursorFor } from '../src/ui/cursorModel.js';
+import { ExportController } from '../src/ui/exportController.js';
+import { isCtrlKey, resolveKey } from '../src/ui/keyboardShortcuts.js';
+import { TextEditSession } from '../src/ui/textEditSession.js';
+import { toolbarState } from '../src/ui/toolbarModel.js';
 import { rectAt, physicalRect, snapToGrid } from '../src/core/geometry.js';
 
 const source = `${readFileSync(new URL('../src/ui/overlay.js', import.meta.url), 'utf8')
@@ -22,6 +26,10 @@ function fixture() {
             },
         },
         console: { debug: (line) => calls.push(line) },
+        isCtrlKey,
+        resolveKey,
+        ExportController,
+        TextEditSession,
         snapToGrid,
     });
     const view = Object.create(Overlay.prototype);
@@ -107,6 +115,11 @@ function cursorFixture() {
         Clutter: { CursorType: cursors, PickMode: { REACTIVE: 1 } },
         St: { Button },
         cursorFor,
+        ExportController,
+        TextEditSession,
+        isCtrlKey,
+        resolveKey,
+        toolbarState,
         rectAt,
         physicalRect,
         snapToGrid,
@@ -145,13 +158,7 @@ function cursorFixture() {
             },
         },
         _toolbar: Object.assign(toolbar, {
-            setTool: noop,
-            setInk: noop,
-            setSize: noop,
-            setSizeSensitive: noop,
-            setGradient: noop,
-            setHistory: noop,
-            setPrimaryAction: noop,
+            sync: noop,
             placeFor: noop,
         }),
         enterAction: () => 'copy',

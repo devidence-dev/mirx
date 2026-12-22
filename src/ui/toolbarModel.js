@@ -1,3 +1,9 @@
+import { supportsGradient } from '../core/editor.js';
+import { clamp } from '../core/geometry.js';
+import { BAR_GAP, BUTTON_FILL_DELTAS, DEFAULT_BUTTON_OPACITY, DEFAULT_TRANSLUCENCY, SWATCH_SIZE } from './tokens.js';
+
+export { BAR_GAP, DEFAULT_BUTTON_OPACITY, DEFAULT_TRANSLUCENCY, SWATCH_SIZE };
+
 export const TOOLS = [
     { id: 'select', name: 'Select and move', key: 'V', icon: 'select-move-symbolic.svg', hint: '' },
     { id: 'arrow', name: 'Arrow', key: 'A', icon: 'arrow-symbolic.svg', hint: '' },
@@ -9,25 +15,10 @@ export const TOOLS = [
     { id: 'text', name: 'Text', key: 'T', icon: 'text-symbolic.svg', hint: '' },
 ];
 
-export const COLORS = [
-    ['#ff0000', 'Red'],
-    ['#ffcc00', 'Yellow'],
-    ['#00cc66', 'Green'],
-    ['#0088ff', 'Blue'],
-    ['#cc55ff', 'Violet'],
-    ['#ffffff', 'White'],
-    ['#000000', 'Black'],
-];
-
-export const BAR_GAP = 10;
-export const SWATCH_SIZE = 30;
-export const DEFAULT_TRANSLUCENCY = 80;
-export const DEFAULT_BUTTON_OPACITY = 28;
-
-const clamp = (value, low, high) => Math.max(low, Math.min(value, high));
+export { COLORS } from '../core/palette.js';
 
 export function glassBrightness(translucency = DEFAULT_TRANSLUCENCY) {
-    return 0.42 * (Math.max(0, Math.min(100, translucency)) / DEFAULT_TRANSLUCENCY);
+    return 0.42 * (clamp(translucency, 0, 100) / DEFAULT_TRANSLUCENCY);
 }
 
 export function buttonFill(opacity = DEFAULT_BUTTON_OPACITY) {
@@ -35,9 +26,9 @@ export function buttonFill(opacity = DEFAULT_BUTTON_OPACITY) {
     const rest = clamp(numeric, 0, 100) / 100;
     return {
         rest,
-        hover: Math.min(1, rest + 0.08),
-        pressed: Math.min(1, rest + 0.16),
-        copyPressed: Math.max(0, rest - 0.08),
+        hover: Math.min(1, rest + BUTTON_FILL_DELTAS.hover),
+        pressed: Math.min(1, rest + BUTTON_FILL_DELTAS.pressed),
+        copyPressed: Math.max(0, rest + BUTTON_FILL_DELTAS.copyPressed),
     };
 }
 
@@ -148,4 +139,23 @@ export function toolForKey(char) {
 
 export function tooltipText(name, shortcut, hint) {
     return `${name}${shortcut ? ` (${shortcut})` : ''}${hint ? ` · ${hint}` : ''}`;
+}
+
+export function toolbarState(editor, appearance = null, primaryAction = appearance?.primaryAction ?? 'copy') {
+    const selected = editor.annotations.find((a) => a.id === editor.selectedId);
+    const size =
+        selected?.width ?? (editor.sizeTarget ? editor.style.width : (editor.fallbackWidth ?? editor.style.width));
+    return {
+        tool: editor.tool,
+        ink: (selected ?? editor.style).color,
+        size,
+        sizeSensitive: Boolean(editor.sizeTarget),
+        gradient: Boolean(selected && supportsGradient(selected.type) ? selected.gradient : editor.style.gradient),
+        primaryAction,
+        canUndo: editor.history.canUndo,
+        canRedo: editor.history.canRedo,
+        perpendicular: appearance?.perpendicular,
+        translucency: appearance?.translucency,
+        buttonOpacity: appearance?.buttonOpacity,
+    };
 }

@@ -4,10 +4,24 @@ import GdkPixbuf from 'gi://GdkPixbuf';
 import Gtk from 'gi://Gtk';
 import Pango from 'gi://Pango';
 import PangoCairo from 'gi://PangoCairo';
-import { BAR_GAP, COLORS, ICON_FILES, SWATCH_SIZE, TOOLS, buttonFill, glassBrightness } from './toolbarModel.js';
+import {
+    BAR_GAP,
+    BUTTON_SIZE,
+    CORNER_RADIUS,
+    GLASS_TINT,
+    ICON_SIZE,
+    MAX_DOT,
+    SIZE_CHIP,
+    SIZE_CHIP_FILL_ALPHA,
+    SMALL_ICON_SIZE,
+    STEP_SIZE,
+    SWATCH_BLACK_RING,
+    SWATCH_SIZE,
+    WHITE_ALPHAS,
+    WHITE_BORDER_ALPHA,
+} from './tokens.js';
+import { COLORS, ICON_FILES, TOOLS, buttonFill, glassBrightness } from './toolbarModel.js';
 
-const BUTTON = 42;
-const STEP = 32;
 const SPACING = 4;
 const SEPARATOR = 13;
 const PADDING = 11;
@@ -89,9 +103,9 @@ function text(cr, label, x, y, color, bold = false) {
 
 const WHITE = [1, 1, 1, 1];
 const DISABLED = [1, 1, 1, 0.38];
-const GLASS_BORDER = [1, 1, 1, 0.35];
+const GLASS_BORDER = [1, 1, 1, WHITE_BORDER_ALPHA];
 const symbol = (name) => `${name}-symbolic.svg`;
-const button = (file, disabled = false) => ({ type: 'icon', file, length: BUTTON, disabled });
+const button = (file, disabled = false) => ({ type: 'icon', file, length: BUTTON_SIZE, disabled });
 const separator = () => ({ type: 'separator', length: SEPARATOR });
 
 function controls(settings) {
@@ -110,9 +124,9 @@ function controls(settings) {
     const style = [
         ...COLORS.map(([color]) => ({ type: 'swatch', color, length: SWATCH_SIZE })),
         separator(),
-        { ...button(symbol('minus')), length: STEP, step: true },
-        { type: 'size', length: settings.perpendicular ? BUTTON : 64 },
-        { ...button(symbol('plus')), length: STEP, step: true },
+        { ...button(symbol('minus')), length: STEP_SIZE, step: true },
+        { type: 'size', length: settings.perpendicular ? SIZE_CHIP.verticalHeight : SIZE_CHIP.width },
+        { ...button(symbol('plus')), length: STEP_SIZE, step: true },
         separator(),
         { ...button(symbol('gradient')), checked: settings.gradient },
     ];
@@ -122,7 +136,7 @@ function controls(settings) {
 function drawSwatch(cr, x, y, color, current) {
     if (color === current.toLowerCase()) {
         rounded(cr, x - 14, y - 14, 28, 28, 14);
-        cr.setSourceRGB(...(color === '#000000' ? [0.65, 0.64, 0.69] : rgb(color)));
+        cr.setSourceRGB(...rgb(color === '#000000' ? SWATCH_BLACK_RING : color));
         cr.setLineWidth(2);
         cr.stroke();
     }
@@ -139,11 +153,21 @@ function drawSwatch(cr, x, y, color, current) {
 }
 
 function drawSize(cr, x, y, vertical, { color, width }) {
-    const d = Math.min(width, 16);
+    const w = vertical ? SIZE_CHIP.verticalWidth : SIZE_CHIP.width;
+    const h = vertical ? SIZE_CHIP.verticalHeight : SIZE_CHIP.height;
+    const radius = Math.min(w, h) / 2;
+    fillRounded(cr, x - w / 2, y - h / 2, w, h, radius, [0, 0, 0, SIZE_CHIP_FILL_ALPHA]);
+    strokeRounded(cr, x - w / 2, y - h / 2, w, h, radius, [1, 1, 1, WHITE_ALPHAS.chipBorder]);
+    const d = Math.min(width, MAX_DOT);
     const dotX = vertical ? x : x - 23;
-    const dotY = vertical ? y - 12 : y;
+    const dotY = vertical ? y - 19 : y;
     fillRounded(cr, dotX - d / 2, dotY - d / 2, d, d, d / 2, [...rgb(color), 1]);
-    text(cr, `${width} px`, vertical ? x : x + 8, vertical ? y + 8 : y, WHITE);
+    if (vertical) {
+        text(cr, `${width}`, x, y + 6, WHITE);
+        text(cr, 'px', x, y + 21, WHITE);
+    } else {
+        text(cr, `${width} px`, x + 8, y, WHITE);
+    }
 }
 
 function drawSeparator(cr, x, y, vertical) {
@@ -161,10 +185,10 @@ function drawControl(cr, item, x, y, vertical, settings, icons, fill) {
             break;
         case 'pill': {
             const left = x - item.length / 2;
-            const top = y - BUTTON / 2;
-            fillRounded(cr, left, top, item.length, BUTTON, 21, [1, 1, 1, fill.rest]);
-            strokeRounded(cr, left, top, item.length, BUTTON, 21, GLASS_BORDER);
-            icon(cr, icons.get(item.file), x - 22, y, 18, WHITE);
+            const top = y - BUTTON_SIZE / 2;
+            fillRounded(cr, left, top, item.length, BUTTON_SIZE, BUTTON_SIZE / 2, [1, 1, 1, fill.rest]);
+            strokeRounded(cr, left, top, item.length, BUTTON_SIZE, BUTTON_SIZE / 2, GLASS_BORDER);
+            icon(cr, icons.get(item.file), x - 22, y, SMALL_ICON_SIZE, WHITE);
             text(cr, item.name, x + 12, y, WHITE, true);
             break;
         }
@@ -175,12 +199,38 @@ function drawControl(cr, item, x, y, vertical, settings, icons, fill) {
             drawSize(cr, x, y, vertical, settings);
             break;
         default:
-            if (item.checked) fillRounded(cr, x - 21, y - 21, 42, 42, 21, [1, 1, 1, fill.rest]);
+            if (item.checked)
+                fillRounded(cr, x - BUTTON_SIZE / 2, y - BUTTON_SIZE / 2, BUTTON_SIZE, BUTTON_SIZE, BUTTON_SIZE / 2, [
+                    1,
+                    1,
+                    1,
+                    fill.rest,
+                ]);
             else if (item.step) {
-                fillRounded(cr, x - STEP / 2, y - STEP / 2, STEP, STEP, STEP / 2, [1, 1, 1, fill.rest]);
-                strokeRounded(cr, x - STEP / 2, y - STEP / 2, STEP, STEP, STEP / 2, [1, 1, 1, 0.26]);
+                fillRounded(cr, x - STEP_SIZE / 2, y - STEP_SIZE / 2, STEP_SIZE, STEP_SIZE, STEP_SIZE / 2, [
+                    1,
+                    1,
+                    1,
+                    fill.rest,
+                ]);
+                strokeRounded(
+                    cr,
+                    x - STEP_SIZE / 2,
+                    y - STEP_SIZE / 2,
+                    STEP_SIZE,
+                    STEP_SIZE,
+                    STEP_SIZE / 2,
+                    [1, 1, 1, 0.26],
+                );
             }
-            icon(cr, icons.get(item.file), x, y, item.step ? 18 : 21, item.disabled ? DISABLED : WHITE);
+            icon(
+                cr,
+                icons.get(item.file),
+                x,
+                y,
+                item.step ? SMALL_ICON_SIZE : ICON_SIZE,
+                item.disabled ? DISABLED : WHITE,
+            );
     }
 }
 
@@ -193,20 +243,20 @@ function drawBar(cr, box, items, vertical, sample, settings, icons) {
     const { x, y, width, height } = box;
     // A soft shadow and the same darkened backdrop/highlight as the Shell surface.
     for (let d = 12; d > 0; d -= 1)
-        fillRounded(cr, x - d, y + 4 - d, width + 2 * d, height + 2 * d, 30 + d, [0, 0, 0, 0.018]);
+        fillRounded(cr, x - d, y + 4 - d, width + 2 * d, height + 2 * d, CORNER_RADIUS + d, [0, 0, 0, 0.018]);
     cr.save();
-    rounded(cr, x, y, width, height, 30);
+    rounded(cr, x, y, width, height, CORNER_RADIUS);
     cr.clip();
     backdrop(cr, sample);
     cr.setSourceRGBA(0, 0, 0, 1 - glassBrightness(settings.translucency));
     cr.paint();
     const tint = new Cairo.LinearGradient(x, y, x, y + height);
     tint.addColorStopRGBA(0, 1, 1, 1, 0.12);
-    tint.addColorStopRGBA(1, 20 / 255, 10 / 255, 30 / 255, 0.12);
+    tint.addColorStopRGBA(1, GLASS_TINT.r / 255, GLASS_TINT.g / 255, GLASS_TINT.b / 255, GLASS_TINT.a);
     cr.setSource(tint);
     cr.paint();
     cr.restore();
-    rounded(cr, x + 0.5, y + 0.5, width - 1, height - 1, 30);
+    rounded(cr, x + 0.5, y + 0.5, width - 1, height - 1, CORNER_RADIUS);
     cr.setSourceRGBA(1, 1, 1, 0.3);
     cr.setLineWidth(1);
     cr.stroke();

@@ -1,5 +1,5 @@
 /** Logical stage units; strips are local to the monitor origin. No GNOME imports. */
-const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+import { clamp } from '../core/geometry.js';
 const CROSS_UNITS = 21; // maximum logical span of the core, including its centre pixel
 
 // Same precedence as the magnifier.

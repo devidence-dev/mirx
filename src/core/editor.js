@@ -16,6 +16,7 @@ import {
     HANDLE_HIT,
 } from './geometry.js';
 import { CommandHistory } from './history.js';
+import { COLORS } from './palette.js';
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const startOf = (annotation) => ({ x: annotation.x1, y: annotation.y1 });
@@ -23,7 +24,8 @@ const endOf = (annotation) => ({ x: annotation.x2, y: annotation.y2 });
 const DRAG_THRESHOLD = 5;
 export const ARROW_BEND_SNAP = 4;
 export const DRAWING_TOOLS = ['arrow', 'rectangle', 'circle', 'marker', 'highlighter', 'pixelate', 'text'];
-const validWidth = (value) => Number.isInteger(value) && value >= 1 && value <= 30;
+export const WIDTH_RANGE = Object.freeze({ min: 1, max: 30 });
+const validWidth = (value) => Number.isInteger(value) && value >= WIDTH_RANGE.min && value <= WIDTH_RANGE.max;
 
 export function normalizeAppearance({ color, width, gradient, toolWidths } = {}) {
     const widths = {};
@@ -31,7 +33,7 @@ export function normalizeAppearance({ color, width, gradient, toolWidths } = {})
         for (const tool of DRAWING_TOOLS) if (validWidth(toolWidths[tool])) widths[tool] = toolWidths[tool];
     }
     return {
-        color: typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#ff0000',
+        color: typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color) ? color : COLORS[0][0],
         width: validWidth(width) ? width : 3,
         gradient: typeof gradient === 'boolean' ? gradient : false,
         toolWidths: widths,

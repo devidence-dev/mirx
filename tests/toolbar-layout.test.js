@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { WIDTH_RANGE } from '../src/core/editor.js';
+import { clamp } from '../src/core/geometry.js';
+import { GAP, MAX_DOT } from '../src/ui/tokens.js';
 import {
     BAR_GAP,
     COLORS,
@@ -113,6 +116,18 @@ class Actor {
     }
 }
 
+// St.Button exposes `pressed` read-only; fake_release() is the only way to clear it.
+class StButton extends Actor {
+    get pressed() {
+        return Boolean(this._pressed);
+    }
+    fake_release() {
+        if (!this._pressed) return;
+        this._pressed = false;
+        this.emit('notify::pressed');
+    }
+}
+
 class Surface extends Actor {
     _init(bar, capture) {
         Object.assign(this, { bar, capture });
@@ -134,15 +149,16 @@ class Surface extends Actor {
 
 function make(scale = 1, { animations = true, ...options } = {}) {
     const settings = new Actor({ enable_animations: animations });
-    const source = readFileSync(new URL('../src/ui/glassToolbar.js', import.meta.url), 'utf8')
-        .replace(/^import\b[^;]*;\n/gm, '')
-        .replace('export const GlassToolbar', 'const GlassToolbar');
-    const GlassToolbar = vm.runInNewContext(`${source}\nGlassToolbar;`, {
+    const context = {
         GObject: { registerClass: (_metadata, klass) => klass },
         GlassSurface: Surface,
         TOOLS,
         COLORS,
+        WIDTH_RANGE,
+        clamp,
         BAR_GAP,
+        GAP,
+        MAX_DOT,
         SWATCH_SIZE,
         DEFAULT_BUTTON_OPACITY,
         DEFAULT_TRANSLUCENCY,
@@ -159,13 +175,29 @@ function make(scale = 1, { animations = true, ...options } = {}) {
         St: {
             BoxLayout: Actor,
             Widget: Actor,
-            Button: Actor,
+            Button: StButton,
             Label: Actor,
             Icon: Actor,
             Bin: Actor,
             ThemeContext: { get_for_stage: () => ({ scale_factor: scale }) },
             Settings: { get: () => settings },
         },
+    };
+    const buttonSource = readFileSync(new URL('../src/ui/glassButton.js', import.meta.url), 'utf8')
+        .replace(/^import\b[^;]*;\n/gm, '')
+        .replace('export function animateScale', 'function animateScale')
+        .replace('export const GlassButton', 'const GlassButton');
+    const { GlassButton, animateScale } = vm.runInNewContext(
+        `${buttonSource}\n({ GlassButton, animateScale });`,
+        context,
+    );
+    const source = readFileSync(new URL('../src/ui/glassToolbar.js', import.meta.url), 'utf8')
+        .replace(/^import\b[^;]*;\n/gm, '')
+        .replace('export const GlassToolbar', 'const GlassToolbar');
+    const GlassToolbar = vm.runInNewContext(`${source}\nGlassToolbar;`, {
+        ...context,
+        GlassButton,
+        animateScale,
     });
     const tips = new Map();
     const toolbar = new GlassToolbar({
@@ -418,10 +450,10 @@ test('control feedback preserves click regions and stable refreshes do not resta
     assert.equal(blue.child.eases.at(-1).scale_x, 1.08);
     assert.equal(blue.child.eases.at(-1).duration, 120);
     assert.equal(blue.scale_x, 1);
-    blue.pressed = true;
+    blue._pressed = true;
     blue.emit('notify::pressed');
     assert.equal(blue.child.scale_x, 0.92);
-    blue.pressed = false;
+    blue._pressed = false;
     blue.emit('notify::pressed');
     assert.equal(blue.child.eases.at(-1).duration, 100);
     assert.equal(blue.child.eases.at(-1).scale_x, 1.08);
@@ -446,29 +478,29 @@ test('control feedback preserves click regions and stable refreshes do not resta
     assert.deepEqual(signals, []);
 
     toolbar.setHistory(true, false);
-    toolbar._undo.pressed = true;
+    toolbar._undo._pressed = true;
     toolbar._undo.emit('notify::pressed');
-    toolbar._undo.pressed = false;
+    toolbar._undo._pressed = false;
     toolbar._undo.emit('notify::pressed');
     const undoTransitions = toolbar._undo.child.removedTransitions.length;
     toolbar.setHistory(true, false);
     assert.equal(toolbar._undo.child.removedTransitions.length, undoTransitions);
     toolbar.setHistory(false, false);
     assert.equal(toolbar._undo.child.scale_x, 1);
-    toolbar._undo.pressed = true;
+    toolbar._undo._pressed = true;
     toolbar._undo.emit('notify::pressed');
     assert.equal(toolbar._undo.child.scale_x, 1);
 
     toolbar.setSizeSensitive(true);
-    toolbar._plus.pressed = true;
+    toolbar._plus._pressed = true;
     toolbar._plus.emit('notify::pressed');
-    toolbar._plus.pressed = false;
+    toolbar._plus._pressed = false;
     toolbar._plus.emit('notify::pressed');
     const sizeTransitions = toolbar._plus.child.removedTransitions.length;
     toolbar.setSizeSensitive(true);
     assert.equal(toolbar._plus.child.removedTransitions.length, sizeTransitions);
 
-    toolbar._copyPill.pressed = true;
+    toolbar._copyPill._pressed = true;
     toolbar._copyPill.emit('notify::pressed');
     assert.equal(toolbar._copyPill.child.scale_x, 0.92);
     toolbar._copyPill.emit('clicked');
@@ -512,10 +544,10 @@ test('reduced motion settles running transitions and subsequent feedback immedia
     assert.ok(green.child.removedTransitions.includes('scale-x'));
 
     const count = green.child.eases.length;
-    green.pressed = true;
+    green._pressed = true;
     green.emit('notify::pressed');
     assert.equal(green.child.scale_x, 0.92);
-    green.pressed = false;
+    green._pressed = false;
     green.emit('notify::pressed');
     toolbar.setInk('#00cc66');
     assert.equal(green.child.scale_x, 1.08);
@@ -568,10 +600,10 @@ test('setButtonOpacity applies inline glass fill to active controls and reacts t
     arrow.hover = true;
     arrow.emit('notify::hover');
     assert.equal(arrow.style, 'background-color: rgba(255, 255, 255, 0.48);');
-    arrow.pressed = true;
+    arrow._pressed = true;
     arrow.emit('notify::pressed');
     assert.equal(arrow.style, 'background-color: rgba(255, 255, 255, 0.56);');
-    arrow.pressed = false;
+    arrow._pressed = false;
     arrow.hover = false;
     arrow.emit('notify::pressed');
     assert.equal(arrow.style, 'background-color: rgba(255, 255, 255, 0.4);');
@@ -579,10 +611,10 @@ test('setButtonOpacity applies inline glass fill to active controls and reacts t
     toolbar._copyPill.hover = true;
     toolbar._copyPill.emit('notify::hover');
     assert.equal(toolbar._copyPill.style, 'background-color: rgba(255, 255, 255, 0.48);');
-    toolbar._copyPill.pressed = true;
+    toolbar._copyPill._pressed = true;
     toolbar._copyPill.emit('notify::pressed');
     assert.equal(toolbar._copyPill.style, 'background-color: rgba(255, 255, 255, 0.32);');
-    toolbar._copyPill.pressed = false;
+    toolbar._copyPill._pressed = false;
     toolbar._copyPill.hover = false;
     toolbar._copyPill.emit('notify::pressed');
 

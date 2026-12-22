@@ -1,7 +1,7 @@
 import Adw from 'gi://Adw';
 import Gdk from 'gi://Gdk';
 import Gtk from 'gi://Gtk';
-import { normalizeAppearance } from './src/core/editor.js';
+import { WIDTH_RANGE, normalizeAppearance } from './src/core/editor.js';
 import { readAppearance, readToolbarAppearance } from './src/platform/appearanceSettings.js';
 import { DEFAULT_BUTTON_OPACITY, DEFAULT_TRANSLUCENCY } from './src/ui/toolbarModel.js';
 import { createToolbarPreview } from './src/ui/toolbarPreview.js';
@@ -132,7 +132,12 @@ export default class MirxPreferences extends ExtensionPreferences {
         appearance.add(color);
         const width = new Adw.SpinRow({
             title: 'Default width for tools without a remembered size (px)',
-            adjustment: new Gtk.Adjustment({ lower: 1, upper: 30, step_increment: 1, page_increment: 5 }),
+            adjustment: new Gtk.Adjustment({
+                lower: WIDTH_RANGE.min,
+                upper: WIDTH_RANGE.max,
+                step_increment: 1,
+                page_increment: 5,
+            }),
         });
         width.value = settings.get_int('default-width');
         width.connect('notify::value', () => settings.set_int('default-width', Math.round(width.value)));

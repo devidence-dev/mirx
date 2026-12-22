@@ -23,7 +23,7 @@ Targets **GNOME Shell 50 on Wayland**, tested on Ubuntu 26.04 LTS (GNOME Shell 5
 - ✏️ **Annotation tools**: arrow, rectangle, ellipse, numbered marker, highlighter, pixelate and text. Seven colours, stroke width 1-30 px.
 - ① **Numbered markers** that renumber themselves when you delete one.
 - ◐ **Gradient toggle** for arrows, rectangles, ellipses and markers.
-- ↩️ **Undo / redo** per gesture. Nudging the selection with the arrow keys is not undoable; dragging is.
+- ↩️ **Undo / redo** per gesture, including moving or resizing the capture box by dragging. Nudging the selection with the arrow keys is not undoable.
 - 💾 **Copy or save** as PNG or JPG. Guides, magnifier, toolbar and handles are never exported.
 - 🔒 **Local only**: no network, no capture history.
 - ⚡ **GPU rendering** for the overlay and the export.
@@ -81,7 +81,7 @@ Annotations keep their screen position when you adjust the selection. Each annot
 | -------------------------------- | ------------------------------------------------------------------------------------------- |
 | Alt+Shift+X                      | Open the capture (configurable)                                                             |
 | V / A / R / E / N / H / P / T    | Select/move / arrow / rectangle / ellipse / numbered marker / highlighter / pixelate / text |
-| Hold Ctrl                        | Temporarily select, move or resize without changing the active tool                         |
+| Hold Ctrl                        | Temporarily select, move or resize without changing the active tool; releasing Ctrl deselects (the select/move tool keeps its selection) |
 | Ctrl+A                           | Select the monitor under the pointer                                                        |
 | Arrow keys / Shift+arrow keys    | Move / resize the selection by one pixel                                                    |
 | Ctrl+C / Ctrl+S                  | Copy to clipboard / save to file                                                            |

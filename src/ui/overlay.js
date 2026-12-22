@@ -4,16 +4,18 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import { supportsGradient } from '../core/editor.js';
-import { rectAt, handles, physicalRect, snapToGrid } from '../core/geometry.js';
+import { rectAt, handles, physicalRect } from '../core/geometry.js';
 import { textFont } from '../rendering/annotations.js';
 import { AlignmentGuides } from './alignmentGuides.js';
 import { AnnotationActors } from './annotationActors.js';
 import { cursorFor } from './cursorModel.js';
 import { decorationRect, DecorationActors } from './decorations.js';
+import { ExportController } from './exportController.js';
+import { isCtrlKey, resolveKey } from './keyboardShortcuts.js';
 import { Magnifier } from './magnifier.js';
 import { GlassToolbar } from './glassToolbar.js';
-import { toolForKey } from './toolbarModel.js';
+import { TextEditSession } from './textEditSession.js';
+import { toolbarState } from './toolbarModel.js';
 import { Tooltip } from './tooltip.js';
 
 function cursorType(name) {
@@ -31,25 +33,6 @@ function cursorType(name) {
     }[name];
 }
 
-function arrowDelta(symbol) {
-    switch (symbol) {
-        case Clutter.KEY_Left:
-            return [-1, 0];
-        case Clutter.KEY_Right:
-            return [1, 0];
-        case Clutter.KEY_Up:
-            return [0, -1];
-        case Clutter.KEY_Down:
-            return [0, 1];
-        default:
-            return undefined;
-    }
-}
-
-function isCtrlKey(symbol) {
-    return symbol === Clutter.KEY_Control_L || symbol === Clutter.KEY_Control_R;
-}
-
 /** Translates Shell events into editor actions, and presents the frozen session. */
 export class Overlay {
     constructor({
@@ -61,12 +44,23 @@ export class Overlay {
         iconDir,
         toolbarAppearance,
         perfLog = () => false,
+        parts = {},
     }) {
+        const {
+            annotations = (options) => new AnnotationActors(options),
+            decorations = (options) => new DecorationActors(options),
+            guides = (snap) => new AlignmentGuides(snap),
+            tooltip = (options) => new Tooltip(options),
+            toolbar = (options) => new GlassToolbar(options),
+            magnifier = (snap, w, h) => new Magnifier(snap, w, h),
+        } = parts;
         Object.assign(this, { snapshot, editor, onCancel, onExport, enterAction, toolbarAppearance, perfLog });
         this._busy = false;
         this._dragging = false;
         this._selectionDrag = false;
-        this._textEdit = null;
+        this._textSessionInstance = null;
+        this._pendingTextEdit = null;
+        this._exportControllerInstance = null;
         this._grab = null;
         this._lastClick = null;
         this._control = null;
@@ -81,18 +75,18 @@ export class Overlay {
         this._shades.forEach((shade) => {
             this.actor.add_child(shade);
         });
-        this._annotations = new AnnotationActors({ snapshot, width, height });
+        this._annotations = annotations({ snapshot, width, height });
         this.actor.add_child(this._annotations.actor);
-        this._draft = new AnnotationActors({ snapshot, width, height });
+        this._draft = annotations({ snapshot, width, height });
         this.actor.add_child(this._draft.actor);
-        this._annotationDecorations = new DecorationActors({
+        this._annotationDecorations = decorations({
             width,
             height,
             createActor: (options) => new St.Widget(options),
             createLabel: (options) => new St.Label(options),
         });
         this.actor.add_child(this._annotationDecorations.actor);
-        this._guides = new AlignmentGuides(snapshot);
+        this._guides = guides(snapshot);
         this.actor.add_child(this._guides.actor);
         // St draws box-shadow as a filled copy of the box, which would darken the whole selection,
         // so the dark outer ring is its own 1 px bordered widget just outside the blue frame.
@@ -124,8 +118,8 @@ export class Overlay {
             this.actor.grab_key_focus();
             this._refresh();
         };
-        this._tooltip = new Tooltip({ monitor: () => this.editor.monitor });
-        this._toolbar = new GlassToolbar({ iconDir, tooltip: this._tooltip, capture: this._capture });
+        this._tooltip = tooltip({ monitor: () => this.editor.monitor });
+        this._toolbar = toolbar({ iconDir, tooltip: this._tooltip, capture: this._capture });
         this._toolbar.connect('tool-changed', (_toolbar, tool) => change(() => editor.setTool(tool)));
         this._toolbar.connect('ink-changed', (_toolbar, color) => change(() => editor.setStyle({ color })));
         this._toolbar.connect('size-changed', (_toolbar, width) => change(() => editor.setStyle({ width })));
@@ -138,8 +132,12 @@ export class Overlay {
         this._toolbar.hide();
         this.actor.add_child(this._toolbar);
         this.actor.add_child(this._tooltip.actor);
-        this._magnifier = new Magnifier(snapshot, width, height);
+        this._magnifier = magnifier(snapshot, width, height);
         this.actor.add_child(this._magnifier.actor);
+        this._bindEvents();
+    }
+
+    _bindEvents() {
         this.actor.connect('button-press-event', (_actor, event) => this._press(event));
         this.actor.connect('button-release-event', (_actor, event) => this._release(event));
         this.actor.connect('motion-event', (_actor, event) => this._motion(event));
@@ -254,38 +252,96 @@ export class Overlay {
     _key(event) {
         this._tooltip.hideNow();
         if (this._busy) {
-            if (event.get_key_symbol() === Clutter.KEY_Escape) this.onCancel();
+            const action = resolveKey({ symbol: event.get_key_symbol() }, { busy: true }, Clutter);
+            if (action?.type === 'cancel') this.onCancel();
             return Clutter.EVENT_STOP;
         }
         const start = this.perfLog?.() ? GLib.get_monotonic_time() : null;
         const symbol = event.get_key_symbol();
-        const ctrl = Boolean(event.get_state() & Clutter.ModifierType.CONTROL_MASK);
-        const alt = Boolean(
-            event.get_state() &
-                (Clutter.ModifierType.MOD1_MASK | Clutter.ModifierType.SUPER_MASK | Clutter.ModifierType.META_MASK),
-        );
+        const modState = event.get_state();
         const shift = this._options(event).shift;
         const enter = [Clutter.KEY_Return, Clutter.KEY_KP_Enter].includes(symbol);
-        if (this._dragging && symbol !== Clutter.KEY_Escape) return Clutter.EVENT_STOP;
-        if (this._textEdit) return this._textKey(symbol, enter, shift);
-        if (isCtrlKey(symbol)) {
-            this.editor.setCtrlSelect(true);
-        } else if (symbol === Clutter.KEY_Escape) {
-            if (this.editor.escape() === 'close') {
-                this.onCancel();
-                return Clutter.EVENT_STOP;
-            }
-        } else if (!this._runShortcut(symbol, { ctrl, alt, shift, enter }, start)) {
+        const action = resolveKey(
+            {
+                symbol,
+                ctrl: Boolean(modState & Clutter.ModifierType.CONTROL_MASK),
+                alt: Boolean(
+                    modState &
+                        (Clutter.ModifierType.MOD1_MASK |
+                            Clutter.ModifierType.SUPER_MASK |
+                            Clutter.ModifierType.META_MASK),
+                ),
+                shift,
+                enter,
+                char: String.fromCodePoint(Clutter.keysym_to_unicode(symbol)),
+            },
+            {
+                busy: this._busy,
+                dragging: this._dragging,
+                textEdit: Boolean(this._textEdit),
+                hasSelection: Boolean(this.editor.selection),
+                enterAction: enter && !this._textEdit ? this.enterAction() : undefined,
+            },
+            Clutter,
+        );
+        if (!action) {
             if (global.focus_manager.navigate_from_event(event)) return Clutter.EVENT_STOP;
             return Clutter.EVENT_PROPAGATE;
         }
+        return this._applyKeyAction(action, { symbol, enter, shift, start });
+    }
+
+    _applyKeyAction(action, { symbol, enter, shift, start }) {
+        if (action.type === 'block') return Clutter.EVENT_STOP;
+        if (action.type === 'textKey') return this._textKey(symbol, enter, shift);
+        if (action.type === 'cancel') {
+            this.onCancel();
+            return Clutter.EVENT_STOP;
+        }
+        if (action.type === 'escape' && this.editor.escape() === 'close') {
+            this.onCancel();
+            return Clutter.EVENT_STOP;
+        }
+        this._dispatchKeyAction(action, start);
         // An export shortcut may close the overlay before it returns.
         if (!this._destroyed) this._refresh();
         return Clutter.EVENT_STOP;
     }
 
+    _dispatchKeyAction(action, start) {
+        switch (action.type) {
+            case 'ctrlSelect':
+                this.editor.setCtrlSelect(action.on);
+                return;
+            case 'export':
+                this._export(action.action, start);
+                return;
+            case 'selectMonitor':
+                this.editor.selectMonitor(this._point);
+                return;
+            case 'undo':
+                this.editor.undo();
+                return;
+            case 'redo':
+                this.editor.redo();
+                return;
+            case 'delete':
+                this.editor.deleteSelected();
+                return;
+            case 'nudge':
+                this.editor.nudge(...action.delta, action.resize);
+                return;
+            case 'tool':
+                this.editor.setTool(action.tool);
+                this.actor.grab_key_focus();
+                return;
+            default:
+                return;
+        }
+    }
+
     _keyRelease(event) {
-        if (!isCtrlKey(event.get_key_symbol())) return Clutter.EVENT_PROPAGATE;
+        if (!isCtrlKey(event.get_key_symbol(), Clutter)) return Clutter.EVENT_PROPAGATE;
         this.editor.setCtrlSelect(false);
         if (!this._destroyed) this._refresh();
         return Clutter.EVENT_PROPAGATE;
@@ -297,128 +353,86 @@ export class Overlay {
         this._refresh();
     }
 
+    get _textEdit() {
+        return this._textSessionInstance?.current ?? this._pendingTextEdit ?? null;
+    }
+
+    set _textEdit(value) {
+        if (this._textSessionInstance) this._textSessionInstance.current = value;
+        else this._pendingTextEdit = value;
+    }
+
+    _textSession() {
+        if (!this._textSessionInstance) {
+            this._textSessionInstance = new TextEditSession({
+                editor: this.editor,
+                parent: this.actor,
+                scale: () => this.editor.monitor?.scale ?? 1,
+                onRefresh: () => this._refresh(),
+                clearCtrlSelect: () => this.editor.setCtrlSelect(false),
+                createText: (properties, style) => {
+                    const text = new Clutter.Text(properties);
+                    text.set_font_description(textFont(style.width));
+                    return text;
+                },
+                createContainer: (properties) => new St.Bin(properties),
+                side: () => ({ left: St.Side.LEFT, top: St.Side.TOP }),
+                escapeKey: Clutter.KEY_Escape,
+                onFinish: (commit) => this._finishText(commit),
+            });
+            this._textSessionInstance.current = this._pendingTextEdit ?? null;
+            this._pendingTextEdit = null;
+        }
+        return this._textSessionInstance;
+    }
+
+    _exportController() {
+        if (!this._exportControllerInstance) {
+            this._exportControllerInstance = new ExportController({
+                isBusy: () => this._busy,
+                perfLog: () => this.perfLog?.(),
+                monotonicTime: () => GLib.get_monotonic_time(),
+                finishText: (commit) => this._finishText(commit),
+                refresh: () => this._refresh(),
+                onExport: (action, done) => this.onExport(action, done),
+                prepareExport: () => this._annotations.prepareExport(),
+                hiddenActors: () => [
+                    ...this._shades,
+                    this._annotationDecorations.actor,
+                    this._draft.actor,
+                    this._guides.actor,
+                    this._frameRing,
+                    this._frame,
+                    ...this._handles,
+                    this._dimensions,
+                    this._hint,
+                    this._error,
+                    this._toolbar,
+                    this._tooltip.actor,
+                    this._magnifier.actor,
+                    this._textEdit?.actor,
+                ],
+                getTooltip: () => this._tooltip,
+                log: (line) => console.debug(line),
+            });
+        }
+        return this._exportControllerInstance;
+    }
+
     _textKey(symbol, enter, shift) {
-        if (symbol === Clutter.KEY_Escape || (enter && !shift)) {
-            this._finishText(symbol !== Clutter.KEY_Escape);
-            this._refresh();
-            return Clutter.EVENT_STOP;
-        }
-        // Native Clutter.Text handles input methods, selection, clipboard and Shift+Enter.
-        return Clutter.EVENT_PROPAGATE;
-    }
-
-    // Returns false when the key is not an editor shortcut, so the caller can fall back to focus navigation.
-    _runShortcut(symbol, { ctrl, alt, shift, enter }, start) {
-        if (ctrl && this._runCtrlShortcut(symbol, shift, start)) return true;
-        if (symbol === Clutter.KEY_Delete) {
-            this.editor.deleteSelected();
-            return true;
-        }
-        if (enter) {
-            this._export(this.enterAction(), start);
-            return true;
-        }
-        const delta = arrowDelta(symbol);
-        if (delta) {
-            this.editor.nudge(...delta, shift);
-            return true;
-        }
-        if (!ctrl && !alt && this.editor.selection && !this._textEdit && !this._dragging && !this._busy) {
-            const tool = toolForKey(String.fromCodePoint(Clutter.keysym_to_unicode(symbol)));
-            if (tool !== undefined) {
-                this.editor.setTool(tool.id);
-                this.actor.grab_key_focus();
-                return true;
-            }
-        }
-        return false;
-    }
-
-    _runCtrlShortcut(symbol, shift, start) {
-        switch (symbol) {
-            case Clutter.KEY_c:
-            case Clutter.KEY_C:
-                this._export('copy', start);
-                return true;
-            case Clutter.KEY_s:
-            case Clutter.KEY_S:
-                this._export('save', start);
-                return true;
-            case Clutter.KEY_a:
-            case Clutter.KEY_A:
-                this.editor.selectMonitor(this._point);
-                return true;
-            case Clutter.KEY_z:
-            case Clutter.KEY_Z:
-                this.editor[shift ? 'redo' : 'undo']();
-                return true;
-            default:
-                return false;
-        }
+        return this._textSession().handleKey(symbol, enter, shift) ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
     }
 
     _startText(point, id = null) {
-        this.editor.setCtrlSelect(false);
-        const annotation = this.editor.annotations.find((a) => a.id === id);
-        const style = annotation ?? this.editor.style;
-        const position = annotation ? { x: annotation.x1, y: annotation.y1 } : point;
-        const text = new Clutter.Text({
-            text: annotation?.text ?? '',
-            editable: true,
-            selectable: true,
-            reactive: true,
-            single_line_mode: false,
-            activatable: false,
-        });
-        text.set_font_description(textFont(style.width));
-        const container = new St.Bin({ style_class: 'mirx-text-editor', child: text, reactive: true });
-        const selection = this.editor.selection;
-        this._textEdit = { actor: container, text, point: position, id };
-        this.actor.add_child(container);
-        const node = container.get_theme_node();
-        const insetX = node.get_border_width(St.Side.LEFT) + node.get_padding(St.Side.LEFT);
-        const insetY = node.get_border_width(St.Side.TOP) + node.get_padding(St.Side.TOP);
-        // Same physical-grid snap as the committed text actor, so the text does not shift on commit.
-        const scale = this.editor.monitor?.scale ?? 1;
-        container.set_position(snapToGrid(position.x, scale) - insetX, snapToGrid(position.y, scale) - insetY);
-        container.set_clip(
-            0,
-            0,
-            Math.max(1, selection.x + selection.width - position.x + insetX),
-            Math.max(1, selection.y + selection.height - position.y + insetY),
-        );
-        // Clutter.Text ignores CSS colour, so copy it from the theme node.
-        text.set_color(node.get_foreground_color());
-        text.grab_key_focus();
-        text.set_cursor_position(-1);
+        this._textSession().start(point, id);
     }
 
     _finishText(commit) {
-        const edit = this._textEdit;
-        if (!edit) return;
-        if (commit) {
-            const text = edit.text.get_text();
-            if (edit.id === null) this.editor.addText(edit.point, text);
-            else this.editor.updateText(edit.id, text);
-        }
-        this._textEdit = null;
-        edit.actor.destroy();
-        this.actor.grab_key_focus();
+        this._textSession().finish(commit);
     }
 
     _export(action, start) {
-        if (this._busy) return;
-        if (start === undefined) start = this.perfLog?.() ? GLib.get_monotonic_time() : null;
-        this._finishText(true);
-        this._refresh();
-        this.onExport(
-            action,
-            start === null
-                ? undefined
-                : () => {
-                      console.debug(`mirx-perf export ms=${(GLib.get_monotonic_time() - start) / 1000}`);
-                  },
-        );
+        this._exportController().run(action, start);
     }
 
     _updateDecorations() {
@@ -476,25 +490,9 @@ export class Overlay {
 
     _refreshToolbar(selection, monitor) {
         const { editor, _toolbar: toolbar } = this;
-        const selected = editor.annotations.find((a) => a.id === editor.selectedId);
         const primaryAction = this.enterAction();
-        toolbar.setTool(editor.tool);
-        toolbar.setInk((selected ?? editor.style).color);
-        toolbar.setSize(
-            selected?.width ?? (editor.sizeTarget ? editor.style.width : (editor.fallbackWidth ?? editor.style.width)),
-        );
-        toolbar.setSizeSensitive(Boolean(editor.sizeTarget));
-        toolbar.setGradient(
-            Boolean(selected && supportsGradient(selected.type) ? selected.gradient : editor.style.gradient),
-        );
-        toolbar.setPrimaryAction(primaryAction);
-        toolbar.setHistory(editor.history.canUndo, editor.history.canRedo);
         const appearance = this.toolbarAppearance?.();
-        if (appearance) {
-            toolbar.setLayout(appearance.perpendicular);
-            toolbar.setTranslucency(appearance.translucency);
-            toolbar.setButtonOpacity(appearance.buttonOpacity);
-        }
+        toolbar.sync(toolbarState(editor, appearance, primaryAction));
         const placement = JSON.stringify([selection, monitor, primaryAction, appearance?.perpendicular]);
         if (placement !== this._placedFor) {
             toolbar.placeFor(selection, monitor);
@@ -556,42 +554,8 @@ export class Overlay {
         this._annotationDecorations.update(this.editor);
     }
 
-    // Capture is synchronous: restore the exact UI state even when capture fails.
     withExportContent(callback) {
-        // A newly shown or resized canvas may still need allocation. Asking for
-        // its allocation forces pending stage layout and any allocation repaint.
-        this._annotations.prepareExport();
-        const actors = [
-            ...this._shades,
-            this._annotationDecorations.actor,
-            this._draft.actor,
-            this._guides.actor,
-            this._frameRing,
-            this._frame,
-            ...this._handles,
-            this._dimensions,
-            this._hint,
-            this._error,
-            this._toolbar,
-            this._tooltip.actor,
-            this._magnifier.actor,
-            this._textEdit?.actor,
-        ].filter(Boolean);
-        const visibility = actors.map((actor) => actor.visible);
-        const tooltipOpacity = this._tooltip.actor.opacity;
-        this._tooltip.hideNow();
-        try {
-            actors.forEach((actor) => {
-                actor.hide();
-            });
-            return callback();
-        } finally {
-            this._tooltip.actor.opacity = tooltipOpacity;
-            actors.forEach((actor, i) => {
-                if (visibility[i]) actor.show();
-                else actor.hide();
-            });
-        }
+        return this._exportController().withContent(callback);
     }
 
     setBusy(busy) {

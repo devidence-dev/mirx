@@ -26,11 +26,12 @@ function tooltipPosition(extents, monitor, width, height, preferredSide) {
 }
 
 export class Tooltip {
-    constructor({ monitor }) {
+    constructor({ monitor, animationsEnabled = () => St.Settings.get().enable_animations }) {
         this.actor = new St.Label({ style_class: 'mirx-tooltip', reactive: false, visible: false, opacity: 0 });
         this.actor.clutter_text.set_line_wrap(true);
         this.actor.set_clip_to_allocation(true);
         this._monitor = monitor;
+        this._animationsEnabled = animationsEnabled;
         this._signals = new Map();
         this._timer = 0;
         this._destroyed = false;
@@ -91,13 +92,24 @@ export class Tooltip {
         const preferredSide = typeof side === 'function' ? side() : side;
         this.actor.set_position(...tooltipPosition(extents, monitor, width, height, preferredSide));
         this.actor.show();
-        this.actor.ease({ opacity: 255, duration: 150 });
+        if (this._animationsEnabled()) {
+            this.actor.ease({ opacity: 255, duration: 150 });
+        } else {
+            this.actor.remove_transition('opacity');
+            this.actor.opacity = 255;
+        }
     }
 
     _hide() {
         this._cancelTimer();
         this.actor.remove_all_transitions();
-        this.actor.ease({ opacity: 0, duration: 100, onComplete: () => this.actor?.hide() });
+        if (this._animationsEnabled()) {
+            this.actor.ease({ opacity: 0, duration: 100, onComplete: () => this.actor?.hide() });
+        } else {
+            this.actor.remove_transition('opacity');
+            this.actor.opacity = 0;
+            this.actor.hide();
+        }
     }
 
     hideNow() {

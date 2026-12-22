@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
-import { supportsGradient } from '../src/core/editor.js';
 import { rectAt, snapToGrid } from '../src/core/geometry.js';
 import { cursorFor } from '../src/ui/cursorModel.js';
+import { ExportController } from '../src/ui/exportController.js';
+import { isCtrlKey, resolveKey } from '../src/ui/keyboardShortcuts.js';
+import { TextEditSession } from '../src/ui/textEditSession.js';
+import { toolbarState } from '../src/ui/toolbarModel.js';
 
 // Load the class without GNOME imports; these tests exercise its actor protocol only.
 const source = `${readFileSync(new URL('../src/ui/overlay.js', import.meta.url), 'utf8')
@@ -19,7 +22,11 @@ const Overlay = vm.runInNewContext(source, {
     },
     global: { stage: { get_actor_at_pos: () => null, get_event_actor: () => null } },
     cursorFor,
-    supportsGradient,
+    ExportController,
+    TextEditSession,
+    isCtrlKey,
+    resolveKey,
+    toolbarState,
     rectAt,
     physicalRect: (rect) => rect,
     snapToGrid,
@@ -207,13 +214,7 @@ test('rectangle motion routes changing drafts through the draft layer without ca
         },
         actor: { set_cursor_type() {} },
         _toolbar: {
-            setTool() {},
-            setInk() {},
-            setSize() {},
-            setSizeSensitive() {},
-            setGradient() {},
-            setHistory() {},
-            setPrimaryAction() {},
+            sync() {},
             placeFor() {},
         },
         enterAction: () => 'copy',
@@ -290,13 +291,7 @@ test('moving a pixelation refreshes actors without preparing pixels', () => {
         },
         actor: { set_cursor_type() {} },
         _toolbar: {
-            setTool() {},
-            setInk() {},
-            setSize() {},
-            setSizeSensitive() {},
-            setGradient() {},
-            setHistory() {},
-            setPrimaryAction() {},
+            sync() {},
             placeFor() {},
         },
         enterAction: () => 'copy',

@@ -1,5 +1,5 @@
 /** All geometry is expressed in desktop logical pixels. */
-const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+export const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 export function contains(rect, point) {
     return point.x >= rect.x && point.y >= rect.y && point.x <= rect.x + rect.width && point.y <= rect.y + rect.height;
