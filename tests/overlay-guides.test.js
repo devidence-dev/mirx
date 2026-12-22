@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
-import { Editor } from '../src/core/editor.js';
+import { Editor, supportsGradient } from '../src/core/editor.js';
 import { rectAt, handles, physicalRect, snapToGrid } from '../src/core/geometry.js';
 import { decorationRect } from '../src/ui/decorations.js';
 import { cursorFor } from '../src/ui/cursorModel.js';
@@ -95,6 +95,47 @@ class Stub {
         this.actor.destroy();
     }
 }
+class ToolbarStub extends Actor {
+    constructor(options) {
+        super({ visible: false });
+        this.options = options;
+        this.placements = [];
+    }
+    setTool(value) {
+        this.tool = value;
+    }
+    setInk(value) {
+        this.ink = value;
+    }
+    setSize(value) {
+        this.strokeWidth = value;
+    }
+    setSizeSensitive(value) {
+        this.sizeSensitive = value;
+    }
+    setGradient(value) {
+        this.gradient = value;
+    }
+    setPrimaryAction(value) {
+        this.primaryAction = value;
+    }
+    setLayout(value) {
+        this.perpendicular = value;
+    }
+    setTranslucency(value) {
+        this.translucency = value;
+    }
+    setButtonOpacity(value) {
+        this.buttonOpacity = value;
+    }
+    setHistory(canUndo, canRedo) {
+        this.history = [canUndo, canRedo];
+    }
+    placeFor(selection, monitor) {
+        this.placements.push({ selection, monitor });
+        this.show();
+    }
+}
 const source = `${readFileSync(new URL('../src/ui/overlay.js', import.meta.url), 'utf8')
     .replace(/^import [^;]*;\n/gm, '')
     .replace('export class Overlay', 'class Overlay')}\nthis.Overlay = Overlay;`;
@@ -105,6 +146,28 @@ const monitors = [
 ];
 function fixture() {
     const pointerMoves = [];
+    const focusHandlers = new Map();
+    let nextSignal = 1;
+    const stage = {
+        width: 2080,
+        height: 820,
+        key_focus: null,
+        get_event_actor: () => null,
+        get_actor_at_pos: () => null,
+        connect(signal, callback) {
+            assert.equal(signal, 'notify::key-focus');
+            const id = nextSignal++;
+            focusHandlers.set(id, callback);
+            return id;
+        },
+        disconnect(id) {
+            assert.equal(focusHandlers.delete(id), true);
+        },
+        setFocus(actor) {
+            this.key_focus = actor;
+            for (const callback of focusHandlers.values()) callback();
+        },
+    };
     const Overlay = vm.runInNewContext(source, {
         Clutter: {
             Actor,
@@ -122,7 +185,7 @@ function fixture() {
         St: { Widget: Actor, Label: Actor, Bin, Side: { LEFT: 0, TOP: 1 } },
         global: {
             get_pointer: () => [10, 20],
-            stage: { width: 2080, height: 820, get_event_actor: () => null, get_actor_at_pos: () => null },
+            stage,
         },
         rectAt,
         handles,
@@ -133,7 +196,8 @@ function fixture() {
         textFont: () => 'Sans',
         AnnotationActors: Stub,
         DecorationActors: Stub,
-        Toolbar: Stub,
+        GlassToolbar: ToolbarStub,
+        supportsGradient,
         Tooltip: Stub,
         Magnifier: Aid,
         AlignmentGuides: Aid,
@@ -154,7 +218,15 @@ function fixture() {
     });
     editor.pointerMove(overlay._point);
     overlay._refresh();
-    return { overlay, editor, magnifier: overlay._magnifier, guides: overlay._guides, pointerMoves };
+    return {
+        overlay,
+        editor,
+        magnifier: overlay._magnifier,
+        guides: overlay._guides,
+        pointerMoves,
+        stage,
+        focusHandlers,
+    };
 }
 const event = (x, y) => ({ get_coords: () => [x, y], get_button: () => 1, get_time: () => 0, get_state: () => 0 });
 const last = (aid) => aid.calls[aid.calls.length - 1];
@@ -189,12 +261,12 @@ test('guides sit above annotations and shades, below frame, handles, labels, too
         overlay._dimensions,
         overlay._hint,
         overlay._error,
-        overlay._toolbar.actor,
+        overlay._toolbar,
         overlay._tooltip.actor,
         overlay._magnifier.actor,
     ])
         assert.ok(index(above) > guides);
-    assert.ok(index(overlay._toolbar.actor) < index(overlay._tooltip.actor));
+    assert.ok(index(overlay._toolbar) < index(overlay._tooltip.actor));
     assert.ok(index(overlay._tooltip.actor) < index(overlay._magnifier.actor));
 });
 
@@ -355,7 +427,33 @@ test('destroying the overlay destroys the guides and leaves none visible', () =>
     f.overlay.destroy();
     assert.equal(f.overlay._guides.actor.destroyed, true);
     assert.equal(f.overlay._tooltip.actor.destroyed, true);
-    assert.equal(f.overlay._toolbar.actor.destroyed, true);
+    assert.equal(f.overlay._toolbar.destroyed, true);
+});
+
+test('Ctrl selection survives focus changes within the overlay and clears when focus leaves', () => {
+    const { overlay, editor, stage, focusHandlers } = fixture();
+    editor.selectMonitor({ x: 10, y: 10 });
+    editor.setTool('rectangle');
+    editor.pointerDown({ x: 50, y: 50 });
+    editor.pointerMove({ x: 150, y: 150 });
+    editor.pointerUp({ x: 150, y: 150 });
+    editor.setCtrlSelect(true);
+    editor.pointerDown({ x: 100, y: 50 });
+    editor.pointerUp({ x: 100, y: 50 });
+    const id = editor.annotations[0].id;
+    assert.equal(editor.selectedId, id);
+    stage.setFocus(overlay.actor);
+    stage.setFocus(overlay._toolbar);
+    assert.equal(editor.ctrlSelect, true);
+    assert.equal(editor.selectedId, id);
+    stage.setFocus(new Actor());
+    assert.equal(editor.ctrlSelect, false);
+    assert.equal(editor.selectedId, null);
+    editor.setCtrlSelect(true);
+    stage.setFocus(null);
+    assert.equal(editor.ctrlSelect, false);
+    overlay.destroy();
+    assert.equal(focusHandlers.size, 0);
 });
 
 test('selection loss and busy state immediately hide the tooltip', () => {
@@ -369,7 +467,7 @@ test('selection loss and busy state immediately hide the tooltip', () => {
     editor.selection = null;
     overlay._refresh();
     assert.equal(overlay._tooltip.actor.visible, false);
-    assert.equal(overlay._toolbar.actor.visible, false);
+    assert.equal(overlay._toolbar.visible, false);
 });
 
 test('selection frame keeps its bounds and 10 px handles stay centred', () => {
@@ -425,4 +523,57 @@ test('guides, magnifier and capture selection agree on the shared monitor edge',
     assert.equal(last(f.magnifier).monitor, monitors[1]);
     f.editor.selectMonitor({ x: 800, y: 200 });
     assert.equal(f.editor.monitor, monitors[1]);
+});
+
+test('toolbar refresh mirrors selected annotation without changing the editor and places new selections', () => {
+    const { overlay, editor } = fixture();
+    editor.selectMonitor({ x: 10, y: 10 });
+    editor.setTool('rectangle');
+    editor.pointerDown({ x: 100, y: 100 });
+    editor.pointerMove({ x: 200, y: 200 });
+    editor.pointerUp({ x: 200, y: 200 });
+    editor.setTool('select');
+    editor.pointerDown({ x: 100, y: 150 });
+    editor.pointerUp({ x: 100, y: 150 });
+    assert.ok(editor.selectedId !== null);
+    const before = {
+        tool: editor.tool,
+        id: editor.selectedId,
+        style: { ...editor.style },
+        history: editor.history.undoStack.length,
+    };
+    const toolbar = overlay._toolbar;
+    overlay._refresh();
+    assert.equal(toolbar.tool, 'select');
+    assert.equal(toolbar.options.capture, overlay.actor.children[0]);
+    assert.equal(toolbar.ink, editor.annotations[0].color);
+    assert.deepEqual(toolbar.history, [true, false]);
+    assert.deepEqual(
+        { tool: editor.tool, id: editor.selectedId, style: editor.style, history: editor.history.undoStack.length },
+        before,
+    );
+    const count = toolbar.placements.length;
+    overlay._refresh();
+    assert.equal(toolbar.placements.length, count);
+    editor.selection = { x: 5, y: 5, width: 400, height: 300 };
+    overlay._refresh();
+    assert.equal(toolbar.placements.length, count + 1);
+    overlay.enterAction = () => 'save';
+    overlay._refresh();
+    assert.equal(toolbar.primaryAction, 'save');
+    assert.equal(toolbar.placements.length, count + 2);
+    let appearance = { perpendicular: true, translucency: 25, buttonOpacity: 40 };
+    overlay.toolbarAppearance = () => appearance;
+    overlay._refresh();
+    assert.equal(toolbar.perpendicular, true);
+    assert.equal(toolbar.translucency, 25);
+    assert.equal(toolbar.buttonOpacity, 40);
+    assert.equal(toolbar.placements.length, count + 3);
+    appearance = { perpendicular: true, translucency: 100, buttonOpacity: 10 };
+    overlay._refresh();
+    assert.equal(toolbar.translucency, 100);
+    assert.equal(toolbar.buttonOpacity, 10);
+    assert.equal(toolbar.placements.length, count + 3);
+    assert.equal(editor.selectedId, before.id);
+    assert.equal(editor.history.undoStack.length, before.history);
 });

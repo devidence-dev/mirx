@@ -38,6 +38,7 @@ function fixture() {
         _isControl: () => false,
         _controlAt: () => null,
         editor: {
+            setCtrlSelect() {},
             pointerMove() {
                 calls.push('editor');
                 now += 300;
@@ -129,9 +130,11 @@ function cursorFixture() {
         _textEdit: null,
         snapshot: { monitors: [monitor] },
         editor: {
+            setCtrlSelect() {},
             selection: { x: 20, y: 20, width: 300, height: 300 },
             monitor,
             style: {},
+            history: {},
             annotations: [],
             hitTarget: () => ({ kind: 'selection' }),
             pointerMove: noop,
@@ -141,7 +144,17 @@ function cursorFixture() {
                 view.cursor = value;
             },
         },
-        _toolbar: { actor: toolbar, update: noop, place: noop },
+        _toolbar: Object.assign(toolbar, {
+            setTool: noop,
+            setInk: noop,
+            setSize: noop,
+            setSizeSensitive: noop,
+            setGradient: noop,
+            setHistory: noop,
+            setPrimaryAction: noop,
+            placeFor: noop,
+        }),
+        enterAction: () => 'copy',
         _tooltip: { hideNow: noop },
         _dimensions: { ...actor },
         _hint: { ...actor },

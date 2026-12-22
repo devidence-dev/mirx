@@ -1,8 +1,16 @@
-/** Records only changed annotations, one entry per completed action. */
+/** Records changed annotations and selection rectangles, one entry per completed action. */
 export class CommandHistory {
     constructor() {
         this.undoStack = [];
         this.redoStack = [];
+    }
+
+    get canUndo() {
+        return this.undoStack.length > 0;
+    }
+
+    get canRedo() {
+        return this.redoStack.length > 0;
     }
 
     snapshot(annotations) {
@@ -31,6 +39,13 @@ export class CommandHistory {
         return true;
     }
 
+    commitSelection(before, after) {
+        if (JSON.stringify(before) === JSON.stringify(after)) return false;
+        this.undoStack.push({ changed: new Set(), before: [], after: [], selection: { before, after } });
+        this.redoStack = [];
+        return true;
+    }
+
     _restore(annotations, changed, records) {
         const restored = annotations.filter((annotation) => !changed.has(annotation.id));
         for (const { index, annotation } of records) restored.splice(index, 0, { ...annotation });
@@ -41,13 +56,19 @@ export class CommandHistory {
         const command = this.undoStack.pop();
         if (!command) return null;
         this.redoStack.push(command);
-        return this._restore(annotations, command.changed, command.before);
+        return {
+            annotations: this._restore(annotations, command.changed, command.before),
+            selection: command.selection?.before,
+        };
     }
 
     redo(annotations) {
         const command = this.redoStack.pop();
         if (!command) return null;
         this.undoStack.push(command);
-        return this._restore(annotations, command.changed, command.after);
+        return {
+            annotations: this._restore(annotations, command.changed, command.after),
+            selection: command.selection?.after,
+        };
     }
 }

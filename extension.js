@@ -8,7 +8,7 @@ import { formatAccelerator } from './src/core/accelerator.js';
 import { Editor } from './src/core/editor.js';
 import { CaptureSession } from './src/application/captureSession.js';
 import { PanelIndicatorController } from './src/application/panelIndicator.js';
-import { readAppearance, writeAppearance } from './src/platform/appearanceSettings.js';
+import { readAppearance, readToolbarAppearance, writeAppearance } from './src/platform/appearanceSettings.js';
 import { ScreenCapture } from './src/platform/capture.js';
 import { GpuImageOutput } from './src/platform/gpuExport.js';
 import { Overlay } from './src/ui/overlay.js';
@@ -25,6 +25,7 @@ export default class MirxExtension extends Extension {
             createView: (options) =>
                 new Overlay({
                     ...options,
+                    toolbarAppearance: () => readToolbarAppearance(this._settings),
                     iconDir: `${this.path}/icons/tools`,
                     perfLog: () => this._settings.get_boolean('perf-log'),
                 }),

@@ -30,7 +30,7 @@ test('toolbar icons match the model and are filled symbolic SVGs', () => {
     for (const file of files) {
         assert.match(file, /-symbolic\.svg$/);
         const svg = readFileSync(`icons/tools/${file}`, 'utf8');
-        assert.match(svg, /viewBox="0 0 16 16"/);
+        assert.match(svg, /viewBox="0 0 24 24"/);
         assert.doesNotMatch(
             svg,
             /\bstroke(?:\s*=|\s*:)|\bfill\s*=\s*['"]none['"]|<(?:linear|radial)gradient\b|<text\b|\bstyle\s*=/i,

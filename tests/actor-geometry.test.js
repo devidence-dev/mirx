@@ -257,7 +257,7 @@ const hueOf = ([r, g, b]) => {
 };
 
 const paletteOf = () => {
-    const toolbar = readFileSync(new URL('../src/ui/toolbar.js', import.meta.url), 'utf8');
+    const toolbar = readFileSync(new URL('../src/ui/toolbarModel.js', import.meta.url), 'utf8');
     return [...toolbar.matchAll(/\['(#[0-9a-f]{6})', '([^']+)'/g)].map((m) => ({ hex: m[1], name: m[2] }));
 };
 const lightnessOf = ([r, g, b]) => (Math.max(r, g, b) + Math.min(r, g, b)) / 2;
@@ -273,8 +273,8 @@ test('gradient shades sweep the hue towards pink or violet', () => {
     assert.ok(Math.abs(hueOf(gradientShades(blue).to) - (blueHue + 50)) < 1e-6);
     // Violet starts bluer and ends in magenta, clearly apart from red's pink end.
     const violet = gradientShades(paletteOf().find((c) => c.name === 'Violet').hex);
-    assert.ok(Math.abs(hueOf(violet.from) - 270) < 1, hueOf(violet.from));
-    assert.ok(Math.abs(hueOf(violet.to) - 310) < 1, hueOf(violet.to));
+    assert.ok(Math.abs(hueOf(violet.from) - 262) < 1, hueOf(violet.from));
+    assert.ok(Math.abs(hueOf(violet.to) - 327) < 1, hueOf(violet.to));
     for (const hex of ['#ffffff', '#000000']) {
         const shades = gradientShades(hex);
         assertNear(shades.from, shades.to);

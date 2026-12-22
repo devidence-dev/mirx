@@ -145,6 +145,22 @@ test('selection drag and movement stay on starting monitor without moving annota
     e.nudge(1, 1, true);
     assert.equal(e.selection.width, 301);
 });
+test('undo and redo also revert selection moves and resizes', () => {
+    const e = editor();
+    e.selectMonitor({ x: 20, y: 20 });
+    e.selection = { x: 20, y: 20, width: 300, height: 250 };
+    draw(e, 'rectangle');
+    drag(e, { x: 250, y: 200 }, { x: 300, y: 220 });
+    assert.equal(e.selection.x, 70);
+    assert.equal(e.undo(), true);
+    assert.deepEqual(e.selection, { x: 20, y: 20, width: 300, height: 250 });
+    assert.equal(e.annotations.length, 1);
+    assert.equal(e.redo(), true);
+    assert.equal(e.selection.x, 70);
+    assert.equal(e.undo(), true);
+    assert.equal(e.undo(), true);
+    assert.equal(e.annotations.length, 0);
+});
 test('shape hit testing distinguishes empty interiors and topmost objects', () => {
     const e = editor();
     selection(e);
@@ -1278,4 +1294,96 @@ test('curved arrow translation, endpoint resize, styling, deletion, stacking and
     assert.ok(g.midpoint.y > 270);
     assert.deepEqual(e.hitTarget(g.midpoint), { kind: 'outside' });
     assert.deepEqual(e.hitTarget({ x: 120, y: 180 }), { kind: 'annotation', id: arrowId });
+});
+
+test('history availability follows commits, undo and redo', () => {
+    const editor = new Editor({ monitors: [{ x: 0, y: 0, width: 800, height: 600, scale: 1 }] });
+    const history = editor.history;
+    const after = [{ id: 1, type: 'rectangle' }];
+    assert.equal(history.canUndo, false);
+    assert.equal(history.canRedo, false);
+    history.commit([], after);
+    assert.equal(history.canUndo, true);
+    assert.equal(history.canRedo, false);
+    assert.deepEqual(history.undo(after).annotations, []);
+    assert.equal(history.canUndo, false);
+    assert.equal(history.canRedo, true);
+    assert.deepEqual(history.redo([]).annotations, after);
+    assert.equal(history.canUndo, true);
+    assert.equal(history.canRedo, false);
+});
+
+test('holding Ctrl temporarily selects, moves and resizes without changing the active tool', () => {
+    const e = editor();
+    selection(e);
+    draw(e, 'rectangle', { x: 80, y: 80 }, { x: 200, y: 160 });
+    const rectId = e.annotations[0].id;
+    e.setTool('arrow');
+    assert.equal(e.ctrlSelect, false);
+    assert.equal(e.selecting, false);
+
+    e.setCtrlSelect(1);
+    assert.equal(e.ctrlSelect, true);
+    assert.equal(e.selecting, true);
+    assert.equal(e.tool, 'arrow');
+
+    // Ctrl+click selects the annotation instead of drawing an arrow.
+    assert.deepEqual(e.hitTarget({ x: 140, y: 80 }), { kind: 'annotation', id: rectId });
+    e.pointerDown({ x: 140, y: 80 });
+    assert.equal(e.interaction, 'annotation-move');
+    e.pointerUp({ x: 140, y: 80 });
+    assert.equal(e.selectedId, rectId);
+    assert.equal(e.annotations.length, 1);
+    assert.equal(e.tool, 'arrow');
+
+    // Releasing Ctrl deselects, so the active tool draws again, and leaves the tool unchanged.
+    e.setCtrlSelect(0);
+    assert.equal(e.ctrlSelect, false);
+    assert.equal(e.selecting, false);
+    assert.equal(e.selectedId, null);
+    assert.equal(e.tool, 'arrow');
+
+    // Releasing Ctrl mid-move lets the drag finish normally, then deselects (100,80 is on the top edge away from the n handle).
+    e.setCtrlSelect(true);
+    e.pointerDown({ x: 100, y: 80 });
+    assert.equal(e.interaction, 'annotation-move');
+    e.setCtrlSelect(false);
+    assert.equal(e.selectedId, rectId);
+    e.pointerMove({ x: 120, y: 100 });
+    e.pointerUp({ x: 120, y: 100 });
+    assert.deepEqual(annotationRect(e.annotations[0]), { x: 100, y: 100, width: 120, height: 80 });
+    assert.equal(e.selectedId, null);
+    assert.equal(e.tool, 'arrow');
+
+    // Resizing via handle works while Ctrl is held, and releasing Ctrl mid-resize finishes normally.
+    e.setCtrlSelect(true);
+    e.pointerDown({ x: 160, y: 100 });
+    e.pointerUp({ x: 160, y: 100 });
+    assert.equal(e.selectedId, rectId);
+    assert.deepEqual(e.hitTarget({ x: 220, y: 180 }), { kind: 'annotation-handle', handle: 'se' });
+    e.pointerDown({ x: 220, y: 180 });
+    assert.equal(e.interaction, 'annotation-resize');
+    e.setCtrlSelect(false);
+    e.pointerMove({ x: 240, y: 200 });
+    e.pointerUp({ x: 240, y: 200 });
+    assert.deepEqual(annotationRect(e.annotations[0]), { x: 100, y: 100, width: 140, height: 100 });
+    assert.equal(e.selectedId, null);
+
+    // With the select tool active, releasing Ctrl keeps the selection.
+    e.setTool('select');
+    e.setCtrlSelect(true);
+    e.pointerDown({ x: 160, y: 100 });
+    e.pointerUp({ x: 160, y: 100 });
+    e.setCtrlSelect(false);
+    assert.equal(e.selectedId, rectId);
+    e.setTool('arrow');
+
+    // Ctrl+click in empty space inside the selection deselects and does not draw.
+    e.setCtrlSelect(true);
+    assert.deepEqual(e.hitTarget({ x: 300, y: 250 }), { kind: 'selection' });
+    e.pointerDown({ x: 300, y: 250 });
+    e.pointerUp({ x: 300, y: 250 });
+    assert.equal(e.selectedId, null);
+    assert.equal(e.annotations.length, 1);
+    assert.equal(e.tool, 'arrow');
 });

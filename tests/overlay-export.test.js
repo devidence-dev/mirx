@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { supportsGradient } from '../src/core/editor.js';
 import { rectAt, snapToGrid } from '../src/core/geometry.js';
 import { cursorFor } from '../src/ui/cursorModel.js';
 
@@ -18,6 +19,7 @@ const Overlay = vm.runInNewContext(source, {
     },
     global: { stage: { get_actor_at_pos: () => null, get_event_actor: () => null } },
     cursorFor,
+    supportsGradient,
     rectAt,
     physicalRect: (rect) => rect,
     snapToGrid,
@@ -53,7 +55,7 @@ for (const guidesVisible of [true, false])
             _dimensions: actor(),
             _hint: actor(false),
             _error: actor(),
-            _toolbar: { actor: actor() },
+            _toolbar: actor(),
             _tooltip: {
                 actor: actor(guidesVisible),
                 hideNow() {
@@ -80,7 +82,7 @@ for (const guidesVisible of [true, false])
             view._dimensions,
             view._hint,
             view._error,
-            view._toolbar.actor,
+            view._toolbar,
             view._tooltip.actor,
             view._magnifier.actor,
             view._textEdit.actor,
@@ -140,7 +142,7 @@ test('export allocates committed annotations before capture', () => {
         _hint: actor(),
         _error: actor(),
         _guides: { actor: actor() },
-        _toolbar: { actor: actor() },
+        _toolbar: actor(),
         _tooltip: { actor: actor(), hideNow() {} },
         _magnifier: { actor: actor() },
     });
@@ -170,11 +172,13 @@ test('rectangle motion routes changing drafts through the draft layer without ca
     const calls = [];
     const view = Object.create(Overlay.prototype);
     const editor = {
+        setCtrlSelect() {},
         annotations: committed,
         selection,
         monitor: { ...selection, scale: 1 },
         tool: 'rectangle',
         style: {},
+        history: {},
         selectedId: null,
         draft: null,
         pointerMove(point) {
@@ -202,7 +206,17 @@ test('rectangle motion routes changing drafts through the draft layer without ca
             },
         },
         actor: { set_cursor_type() {} },
-        _toolbar: { update() {}, place() {} },
+        _toolbar: {
+            setTool() {},
+            setInk() {},
+            setSize() {},
+            setSizeSensitive() {},
+            setGradient() {},
+            setHistory() {},
+            setPrimaryAction() {},
+            placeFor() {},
+        },
+        enterAction: () => 'copy',
         _dimensions: {
             show() {},
             get_preferred_width: () => [0, 1],
@@ -240,11 +254,13 @@ test('moving a pixelation refreshes actors without preparing pixels', () => {
     const annotation = { id: 1, type: 'pixelate', x1: 1, y1: 1, x2: 10, y2: 10 };
     const positions = [];
     const editor = {
+        setCtrlSelect() {},
         annotations: [annotation],
         selection,
         monitor: { ...selection, scale: 1 },
         tool: 'select',
         style: {},
+        history: {},
         selectedId: 1,
         draft: null,
         pointerMove(point) {
@@ -273,7 +289,17 @@ test('moving a pixelation refreshes actors without preparing pixels', () => {
             },
         },
         actor: { set_cursor_type() {} },
-        _toolbar: { update() {}, place() {} },
+        _toolbar: {
+            setTool() {},
+            setInk() {},
+            setSize() {},
+            setSizeSensitive() {},
+            setGradient() {},
+            setHistory() {},
+            setPrimaryAction() {},
+            placeFor() {},
+        },
+        enterAction: () => 'copy',
         _dimensions: {
             show() {},
             get_preferred_width: () => [0, 1],
@@ -316,7 +342,7 @@ test('export keeps clipped curved flat and gradient arrows visible while hiding 
         _dimensions: actor(),
         _hint: actor(),
         _error: actor(),
-        _toolbar: { actor: actor() },
+        _toolbar: actor(),
         _tooltip: { actor: actor(), hideNow() {} },
         _magnifier: { actor: actor() },
         _annotations: {

@@ -23,7 +23,7 @@ Targets **GNOME Shell 50 on Wayland**, tested on Ubuntu 26.04 LTS (GNOME Shell 5
 - ✏️ **Annotation tools**: arrow, rectangle, ellipse, numbered marker, highlighter, pixelate and text. Seven colours, stroke width 1-30 px.
 - ① **Numbered markers** that renumber themselves when you delete one.
 - ◐ **Gradient toggle** for arrows, rectangles, ellipses and markers.
-- ↩️ **Undo / redo** per gesture.
+- ↩️ **Undo / redo** per gesture. Nudging the selection with the arrow keys is not undoable; dragging is.
 - 💾 **Copy or save** as PNG or JPG. Guides, magnifier, toolbar and handles are never exported.
 - 🔒 **Local only**: no network, no capture history.
 - ⚡ **GPU rendering** for the overlay and the export.
@@ -81,6 +81,7 @@ Annotations keep their screen position when you adjust the selection. Each annot
 | -------------------------------- | ------------------------------------------------------------------------------------------- |
 | Alt+Shift+X                      | Open the capture (configurable)                                                             |
 | V / A / R / E / N / H / P / T    | Select/move / arrow / rectangle / ellipse / numbered marker / highlighter / pixelate / text |
+| Hold Ctrl                        | Temporarily select, move or resize without changing the active tool                         |
 | Ctrl+A                           | Select the monitor under the pointer                                                        |
 | Arrow keys / Shift+arrow keys    | Move / resize the selection by one pixel                                                    |
 | Ctrl+C / Ctrl+S                  | Copy to clipboard / save to file                                                            |
@@ -108,6 +109,11 @@ Annotation colour and the gradient toggle are shared across tools and remembered
 | Show icon in top bar            | On              | Show or hide the top bar icon                      |
 | Color (remembered from toolbar) | `#ff0000`       | Hex, six digits                                    |
 | Default width                   | 3 px            | 1-30; fallback for tools without a remembered size |
+| Glass translucency              | 80%             | 0–100% contribution of the frozen screenshot       |
+| Button highlight                | 28%             | 0–100% glass fill opacity for highlighted buttons  |
+| Perpendicular color bar         | Off             | Turn the style bar 90° at the main bar's right end |
+
+The **Toolbar** preferences page includes a live preview of the glass appearance. The perpendicular mode keeps the main bar horizontal and places the style bar vertically at its right end, adapting its direction to the available space.
 
 File names carry the capture date and time. If a name exists, a suffix is added instead of overwriting. A folder error keeps your session open so you can retry; a write failure after the overlay has closed is reported by a notification.
 

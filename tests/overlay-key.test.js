@@ -32,6 +32,8 @@ function fixture({ action = 'copy', timed = true, selection = true } = {}) {
         KEY_Right: 1002,
         KEY_Up: 1003,
         KEY_Down: 1004,
+        KEY_Control_L: 65507,
+        KEY_Control_R: 65508,
         keysym_to_unicode: (symbol) => (symbol < 256 ? symbol : 0),
         ModifierType: { CONTROL_MASK: 1, MOD1_MASK: 2, SUPER_MASK: 4, META_MASK: 8, SHIFT_MASK: 16 },
     };
@@ -61,6 +63,9 @@ function fixture({ action = 'copy', timed = true, selection = true } = {}) {
             selection: selection ? {} : null,
             setTool(tool) {
                 calls.push(['tool', tool]);
+            },
+            setCtrlSelect(on) {
+                calls.push(['ctrlSelect', on]);
             },
             selectMonitor() {
                 calls.push('selectMonitor');
@@ -235,4 +240,27 @@ test('Escape can dismiss a busy overlay while asynchronous file preparation wait
     const result = f.view._key(f.event(f.Clutter.KEY_Escape));
     assert.equal(result, f.Clutter.EVENT_STOP);
     assert.deepEqual(f.calls, ['cancel']);
+});
+
+test('holding and releasing Control_L or Control_R toggles ctrlSelect without breaking Ctrl shortcuts', () => {
+    for (const key of ['KEY_Control_L', 'KEY_Control_R']) {
+        const f = fixture({ timed: false });
+        assert.equal(f.view._key(f.event(f.Clutter[key], 0)), f.Clutter.EVENT_STOP);
+        assert.deepEqual(f.calls, [['ctrlSelect', true], 'refresh']);
+        f.calls.length = 0;
+        assert.equal(
+            f.view._keyRelease(f.event(f.Clutter[key], f.Clutter.ModifierType.CONTROL_MASK)),
+            f.Clutter.EVENT_PROPAGATE,
+        );
+        assert.deepEqual(f.calls, [['ctrlSelect', false], 'refresh']);
+    }
+    const f = fixture({ timed: false });
+    assert.equal(f.view._keyRelease(f.event(f.Clutter.KEY_a, 0)), f.Clutter.EVENT_PROPAGATE);
+    assert.deepEqual(f.calls, []);
+    // Ctrl shortcuts continue to dispatch as before.
+    f.view._key(f.event(f.Clutter.KEY_z, f.Clutter.ModifierType.CONTROL_MASK));
+    assert.deepEqual(f.calls, ['undo', 'refresh']);
+    f.calls.length = 0;
+    f.view._key(f.event(f.Clutter.KEY_z, f.Clutter.ModifierType.CONTROL_MASK | f.Clutter.ModifierType.SHIFT_MASK));
+    assert.deepEqual(f.calls, ['redo', 'refresh']);
 });

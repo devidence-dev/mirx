@@ -2,33 +2,74 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { supportsGradient } from '../src/core/editor.js';
-import { ROW_GROUPS, TOOLS, tooltipText } from '../src/ui/toolbarModel.js';
+import {
+    BAR_GAP,
+    COLORS,
+    DEFAULT_BUTTON_OPACITY,
+    DEFAULT_TRANSLUCENCY,
+    SWATCH_SIZE,
+    TOOLS,
+    buttonFill,
+    toolbarLayout,
+    tooltipText,
+} from '../src/ui/toolbarModel.js';
 
 class Actor {
     constructor(props = {}) {
-        Object.assign(this, props);
         this.children = [];
-        this.classes = new Set((props.style_class ?? '').split(' '));
+        this.handlers = new Map();
         this.pseudo = new Set();
+        this.eases = [];
+        this.removedTransitions = [];
+        this.reactive = true;
+        this.visible = true;
+        this.opacity = 255;
+        this.scale_x = this.scale_y = 1;
+        this._init(props);
+        if (this.child) this.child.parent = this;
+    }
+
+    _init(props) {
+        Object.assign(this, props);
     }
     add_child(child) {
+        child.parent = this;
         this.children.push(child);
     }
-    set_child(child) {
-        this.child = child;
+    get mapped() {
+        return this.visible && (this.parent ? this.parent.mapped : Boolean(this._mapped));
+    }
+    get visible() {
+        return this._visible;
+    }
+    set visible(value) {
+        this._visible = value;
+        this.emit('notify::visible');
+    }
+    get reactive() {
+        return this._reactive;
+    }
+    set reactive(value) {
+        this._reactive = value;
+        this.emit('notify::reactive');
+    }
+    set_child_at_index(child, index) {
+        this.children.splice(this.children.indexOf(child), 1);
+        this.children.splice(index, 0, child);
     }
     connect(name, callback) {
-        this.handlers = { ...this.handlers, [name]: callback };
+        if (!this.handlers.has(name)) this.handlers.set(name, []);
+        this.handlers.get(name).push(callback);
+        return callback;
     }
-    add_effect(effect) {
-        this.effect = effect;
+    disconnect(callback) {
+        for (const callbacks of this.handlers.values()) {
+            const index = callbacks.indexOf(callback);
+            if (index >= 0) callbacks.splice(index, 1);
+        }
     }
-    add_style_class_name(name) {
-        this.classes.add(name);
-    }
-    remove_style_class_name(name) {
-        this.classes.delete(name);
+    emit(name, ...args) {
+        for (const callback of this.handlers.get(name) ?? []) callback(this, ...args);
     }
     add_style_pseudo_class(name) {
         this.pseudo.add(name);
@@ -36,23 +77,84 @@ class Actor {
     remove_style_pseudo_class(name) {
         this.pseudo.delete(name);
     }
-    set_style() {}
-    destroy() {
-        this.destroyed = true;
+    get_preferred_width() {
+        return [0, 760];
+    }
+    get_preferred_height() {
+        return [0, 130];
+    }
+    show() {
+        this.visible = true;
+        this._mapped = true;
+        this.emit('notify::mapped');
+    }
+    hide() {
+        this.visible = false;
+        this.emit('notify::mapped');
+    }
+    set_pivot_point(x, y) {
+        this.pivot = [x, y];
+    }
+    set_scale(x, y) {
+        this.scale = [x, y];
+        this.scale_x = x;
+        this.scale_y = y;
+    }
+    set_position(x, y) {
+        this.position = [x, y];
+    }
+    ease(props) {
+        this.eases.push({ ...props, fromScale: this.scale_x, fromOpacity: this.opacity });
+        const { duration: _duration, delay: _delay, mode: _mode, ...target } = props;
+        Object.assign(this, target);
+    }
+    remove_transition(property) {
+        this.removedTransitions.push(property);
     }
 }
-function load(blur = true) {
-    const source = `${readFileSync(new URL('../src/ui/toolbar.js', import.meta.url), 'utf8')
-        .replace(/^import .*;\n/gm, '')
-        .replace('export const GLASS_BLUR = true', `const GLASS_BLUR = ${blur}`)
-        .replace('export class Toolbar', 'class Toolbar')}\nthis.Toolbar = Toolbar;`;
-    const context = {
-        supportsGradient,
-        ROW_GROUPS,
+
+class Surface extends Actor {
+    _init(bar, capture) {
+        Object.assign(this, { bar, capture });
+        this.add_child(bar);
+    }
+    sync() {
+        this.syncs = (this.syncs ?? 0) + 1;
+    }
+    setTranslucency(value) {
+        this.translucency = value;
+    }
+    get_preferred_width() {
+        return [0, this.bar.orientation === 1 ? 60 : 760];
+    }
+    get_preferred_height() {
+        return [0, this.bar.orientation === 1 ? 540 : 60];
+    }
+}
+
+function make(scale = 1, { animations = true, ...options } = {}) {
+    const settings = new Actor({ enable_animations: animations });
+    const source = readFileSync(new URL('../src/ui/glassToolbar.js', import.meta.url), 'utf8')
+        .replace(/^import\b[^;]*;\n/gm, '')
+        .replace('export const GlassToolbar', 'const GlassToolbar');
+    const GlassToolbar = vm.runInNewContext(`${source}\nGlassToolbar;`, {
+        GObject: { registerClass: (_metadata, klass) => klass },
+        GlassSurface: Surface,
         TOOLS,
+        COLORS,
+        BAR_GAP,
+        SWATCH_SIZE,
+        DEFAULT_BUTTON_OPACITY,
+        DEFAULT_TRANSLUCENCY,
+        buttonFill,
+        toolbarLayout,
         tooltipText,
         global: { stage: {} },
-        Clutter: { Orientation: { VERTICAL: 1 }, ActorAlign: { CENTER: 1 } },
+        Clutter: {
+            Orientation: { VERTICAL: 1, HORIZONTAL: 0 },
+            ActorAlign: { CENTER: 1, END: 2 },
+            AnimationMode: { EASE_OUT_CUBIC: 6, EASE_OUT_BACK: 27 },
+        },
         Gio: { icon_new_for_string: (value) => value },
         St: {
             BoxLayout: Actor,
@@ -60,207 +162,463 @@ function load(blur = true) {
             Button: Actor,
             Label: Actor,
             Icon: Actor,
-            ThemeContext: { get_for_stage: () => ({ scale_factor: 2 }) },
+            Bin: Actor,
+            ThemeContext: { get_for_stage: () => ({ scale_factor: scale }) },
+            Settings: { get: () => settings },
         },
-        Shell: {
-            BlurMode: { BACKGROUND: 1 },
-            BlurEffect: class {
-                constructor(props) {
-                    Object.assign(this, props);
-                }
-            },
-        },
-    };
-    vm.runInNewContext(source, context);
-    return context.Toolbar;
-}
-function make(blur = true) {
-    const Toolbar = load(blur);
-    let primary = 'copy';
-    const tips = [];
-    const tools = [];
-    const noop = () => {};
-    const toolbar = new Toolbar({
-        onTool: (id) => tools.push(id),
-        onStyle: noop,
-        onUndo: noop,
-        onRedo: noop,
-        onExport: noop,
-        onCancel: noop,
-        iconDir: '/icons',
-        tooltip: { attach: (...args) => tips.push(args) },
-        primaryAction: () => primary,
     });
-    return {
-        toolbar,
-        tips,
-        tools,
-        setPrimary: (value) => {
-            primary = value;
-        },
-    };
-}
-test('toolbar groups, names, primary action and blur', () => {
-    const { toolbar, tips, setPrimary } = make();
-    const rows = toolbar.actor.children;
-    assert.deepEqual(
-        rows.map((row) => row.children.length),
-        [3, 7],
-    );
-    assert.ok(rows.every((row) => row.x_align === 1));
-    assert.ok(
-        rows.every((row) => row.children.filter((_, index) => index % 2).every((divider) => divider.y_align === 1)),
-    );
-    assert.equal(rows[0].children[0].children.length, 8);
-    assert.equal(rows[0].children[2].children.length, 2);
-    assert.deepEqual(
-        rows[1].children.filter((_, i) => i % 2 === 0).map((group) => group.children.length),
-        [7, 3, 1, 3],
-    );
-    for (const row of rows)
-        for (const [i, child] of row.children.entries())
-            assert.ok(child.classes.has(i % 2 ? 'mirx-divider' : 'mirx-group'));
-    assert.equal(tips.length, 23);
-    assert.ok(tips.every(([button]) => button.accessible_name));
-    assert.equal(toolbar.actor.effect.radius, 60);
-    const editor = { annotations: [], style: { width: 3, color: '#ff0000' }, tool: null };
-    toolbar.update(editor);
-    assert.ok(toolbar._copy.classes.has('mirx-primary'));
-    assert.ok(!toolbar._save.classes.has('mirx-primary'));
-    setPrimary('save');
-    toolbar.update(editor);
-    assert.ok(!toolbar._copy.classes.has('mirx-primary'));
-    assert.ok(toolbar._save.classes.has('mirx-primary'));
-    toolbar.destroy();
-    toolbar.destroy();
-    const solid = make(false).toolbar;
-    assert.equal(solid.actor.effect, undefined);
-    assert.ok(solid.actor.classes.has('mirx-toolbar-solid'));
-});
-
-const checked = (toolbar) => [...toolbar._tools].filter(([, button]) => button.pseudo.has('checked')).map(([id]) => id);
-
-test('colour swatches are exact squares so the circle radius holds', () => {
-    const { toolbar } = make();
-    const size = Number(/const SWATCH_SIZE = (\d+);/.exec(readFileSync('src/ui/toolbar.js', 'utf8'))[1]);
-    assert.equal(toolbar._colors.size, 7);
-    for (const swatch of toolbar._colors.values()) {
-        assert.equal(swatch.width, swatch.height);
-        assert.equal(swatch.width, size * 2, 'scaled by the stubbed scale factor of 2');
-        assert.ok(swatch.classes.has('mirx-swatch'));
-        assert.ok(!swatch.classes.has('mirx-icon-button'));
-        assert.equal(swatch.child, undefined);
-        assert.equal(swatch.label, undefined);
-        assert.equal(swatch.x_align, 1);
-        assert.equal(swatch.y_align, 1);
-    }
-});
-
-test('Copy and Save are icon buttons that keep names, tooltips and the suggested style', () => {
-    const { toolbar, tips, setPrimary } = make();
-    for (const [button, icon, name] of [
-        [toolbar._copy, 'edit-copy-symbolic', 'Copy'],
-        [toolbar._save, 'document-save-symbolic', 'Save'],
+    const tips = new Map();
+    const toolbar = new GlassToolbar({
+        iconDir: '/icons',
+        capture: {},
+        tooltip: { attach: (button, text, side) => tips.set(button, { text, side }) },
+        ...options,
+    });
+    toolbar.hide();
+    const signals = [];
+    for (const name of [
+        'tool-changed',
+        'ink-changed',
+        'size-changed',
+        'gradient-changed',
+        'undo',
+        'redo',
+        'copy',
+        'save',
+        'close',
     ]) {
-        assert.equal(button.child.icon_name, icon);
-        assert.equal(button.child.icon_size, 18);
-        assert.equal(button.accessible_name, name);
-        assert.equal(button.label, undefined);
-        assert.ok(button.classes.has('mirx-icon-button'));
-        assert.ok(!button.classes.has('mirx-label-button'));
+        toolbar.connect(name, (_actor, ...args) => signals.push([name, ...args]));
     }
-    const text = (button) => tips.find(([target]) => target === button)[1]();
-    assert.equal(text(toolbar._copy), 'Copy (Ctrl+C, Enter)');
-    assert.equal(text(toolbar._save), 'Save (Ctrl+S)');
-    setPrimary('save');
-    assert.equal(text(toolbar._copy), 'Copy (Ctrl+C)');
-    assert.equal(text(toolbar._save), 'Save (Ctrl+S, Enter)');
-    assert.equal(toolbar._tools.get('arrow').child.gicon, '/icons/arrow-symbolic.svg');
+    return { toolbar, signals, tips, settings };
+}
+
+const names = (bar) =>
+    bar.children.filter((actor) => actor.visible).map((actor) => actor.accessible_name ?? actor.style_class);
+
+test('two glass bars follow tool, history, action and style order with bundled icons and tooltips', () => {
+    const { toolbar, tips } = make(2);
+    const [top, bottom] = toolbar.children.map((surface) => surface.bar);
+    assert.ok(top.reactive && bottom.reactive);
+    assert.deepEqual(names(top), [
+        ...TOOLS.map((tool) => tool.name),
+        'mirx-separator',
+        'Undo',
+        'Redo',
+        'mirx-separator',
+        'Save',
+        'Cancel',
+        'Copy',
+    ]);
+    assert.deepEqual(names(bottom), [
+        'Red',
+        'Yellow',
+        'Green',
+        'Blue',
+        'Violet',
+        'White',
+        'Black',
+        'mirx-separator',
+        'Decrease width',
+        'mirx-size',
+        'Increase width',
+        'mirx-separator',
+        'Gradient',
+    ]);
+    for (const swatch of toolbar._inks.values()) {
+        assert.equal(swatch.width, 60);
+        assert.equal(swatch.height, 60);
+    }
+    for (const tool of TOOLS) {
+        const button = toolbar._tools.get(tool.id);
+        assert.equal(button.child.gicon, `/icons/${tool.icon}`);
+        assert.equal(tips.get(button).side, 'above');
+    }
+    assert.equal(tips.get(toolbar._gradient).side(), 'below');
+    assert.ok([...tips.keys()].every((button) => button.accessible_name));
 });
 
-test('no tool is highlighted on open; select and every tool highlight by editor.tool alone', () => {
-    const { toolbar, tools } = make();
-    const editor = { annotations: [], style: { width: 3, color: '#ff0000' }, tool: null };
-    toolbar.update(editor);
-    assert.deepEqual(checked(toolbar), []);
-    // Click on select and move: the editor gets the explicit tool.
-    toolbar._tools.get('select').handlers.clicked();
-    assert.deepEqual(tools, ['select']);
-    editor.tool = 'select';
-    toolbar.update(editor);
-    assert.deepEqual(checked(toolbar), ['select']);
-    // Choose Arrow: select unchecks.
-    toolbar._tools.get('arrow').handlers.clicked();
-    editor.tool = 'arrow';
-    toolbar.update(editor);
-    assert.deepEqual(checked(toolbar), ['arrow']);
-    // Back to idle: nothing is highlighted.
-    editor.tool = null;
-    toolbar.update(editor);
-    assert.deepEqual(checked(toolbar), []);
-    // Hotkey path: V sets the same editor tool, so the highlight follows it with no toolbar state.
-    editor.tool = 'select';
-    toolbar.update(editor);
-    assert.deepEqual(checked(toolbar), ['select']);
-    toolbar.update({ ...editor, tool: 'text' });
-    assert.deepEqual(checked(toolbar), ['text']);
-    const fresh = make().toolbar;
-    fresh.update({ ...editor, tool: null });
-    assert.deepEqual(checked(fresh), []);
+test('setters update state without emitting and the primary action changes visibility and tips', () => {
+    const { toolbar, signals, tips } = make();
+    assert.ok([...toolbar._tools.values()].every((button) => !button.checked));
+    toolbar.setTool('rectangle');
+    assert.ok(toolbar._tools.get('rectangle').checked);
+    toolbar.setTool(null);
+    assert.ok([...toolbar._tools.values()].every((button) => !button.checked));
+    toolbar.setInk('#0088ff');
+    assert.ok(toolbar._inks.get('#0088ff').checked);
+    toolbar.setSize(30);
+    assert.equal(toolbar._sizeLabel.text, '30 px');
+    assert.match(toolbar._dot.style, /width: 16px; height: 16px;.*#0088ff/);
+    toolbar.setSize(5);
+    assert.match(toolbar._dot.style, /width: 16px; height: 16px/);
+    assert.equal(toolbar._dot.scale_x, 5 / 16);
+    toolbar.setGradient(true);
+    assert.equal(toolbar._gradient.checked, true);
+    toolbar.setSizeSensitive(false);
+    toolbar.setHistory(false, true);
+    for (const button of [toolbar._minus, toolbar._plus, toolbar._undo]) {
+        assert.equal(button.reactive, false);
+        assert.equal(button.can_focus, false);
+        assert.ok(button.pseudo.has('insensitive'));
+    }
+    assert.equal(toolbar._redo.reactive, true);
+    assert.ok(toolbar._copyPill.visible && toolbar._saveIcon.visible);
+    assert.equal(tips.get(toolbar._copyPill).text(), 'Copy (Ctrl+C, Enter)');
+    assert.equal(tips.get(toolbar._saveIcon).text(), 'Save (Ctrl+S)');
+    toolbar.setPrimaryAction('save');
+    assert.ok(toolbar._savePill.visible && toolbar._copyIcon.visible);
+    assert.ok(!toolbar._copyPill.visible && !toolbar._saveIcon.visible);
+    assert.equal(tips.get(toolbar._savePill).text(), 'Save (Ctrl+S, Enter)');
+    assert.equal(tips.get(toolbar._copyIcon).text(), 'Copy (Ctrl+C)');
+    assert.deepEqual(signals, []);
 });
 
-test('size controls follow target and show selected width while gradient remains shared', () => {
+test('click signals carry editor payloads and insensitive or boundary controls do nothing', () => {
+    const { toolbar, signals } = make();
+    toolbar._undo.emit('clicked');
+    toolbar._redo.emit('clicked');
+    toolbar._plus.emit('clicked');
+    assert.deepEqual(signals, []);
+    toolbar._tools.get('arrow').emit('clicked');
+    toolbar._inks.get('#00cc66').emit('clicked');
+    toolbar.setSizeSensitive(true);
+    toolbar.setSize(30);
+    toolbar._plus.emit('clicked');
+    toolbar._minus.emit('clicked');
+    toolbar.setSize(1);
+    toolbar._minus.emit('clicked');
+    toolbar._plus.emit('clicked');
+    toolbar._gradient.emit('clicked');
+    toolbar.setGradient(true);
+    toolbar._gradient.emit('clicked');
+    toolbar.setHistory(true, true);
+    toolbar._undo.emit('clicked');
+    toolbar._redo.emit('clicked');
+    toolbar._copyPill.emit('clicked');
+    toolbar._saveIcon.emit('clicked');
+    toolbar.children[0].bar.children.find((actor) => actor.accessible_name === 'Cancel').emit('clicked');
+    assert.deepEqual(signals, [
+        ['tool-changed', 'arrow'],
+        ['ink-changed', '#00cc66'],
+        ['size-changed', 29],
+        ['size-changed', 2],
+        ['gradient-changed', true],
+        ['gradient-changed', false],
+        ['undo'],
+        ['redo'],
+        ['copy'],
+        ['save'],
+        ['close'],
+    ]);
+});
+
+test('placement centres below or above, falls inside, clamps left and shrinks uniformly', () => {
     const { toolbar } = make();
-    const editor = {
-        annotations: [],
-        selectedId: null,
-        tool: null,
-        sizeTarget: null,
-        fallbackWidth: 6,
-        style: { color: '#0088ff', width: 6, gradient: true },
-    };
-    toolbar.update(editor);
-    assert.equal(toolbar._widthLabel.text, '6 px');
-    assert.equal(toolbar._decreaseWidth.reactive, false);
-    assert.equal(toolbar._increaseWidth.can_focus, false);
-    assert.ok(toolbar._decreaseWidth.pseudo.has('disabled'));
-    assert.ok(toolbar._gradient.pseudo.has('checked'));
-    editor.tool = 'marker';
-    editor.sizeTarget = 'marker';
-    editor.style.width = 5;
-    toolbar.update(editor);
-    assert.equal(toolbar._widthLabel.text, '5 px');
-    assert.equal(toolbar._increaseWidth.reactive, true);
-    editor.tool = 'select';
-    editor.selectedId = 1;
-    editor.annotations = [{ id: 1, width: 9, color: '#ff0000' }];
-    toolbar.update(editor);
-    assert.equal(toolbar._widthLabel.text, '9 px');
-    assert.ok(toolbar._colors.get('#ff0000').pseudo.has('checked'));
-    assert.ok(toolbar._gradient.pseudo.has('checked'));
+    const [main, style] = toolbar._surfaces;
+    const monitor = { x: 0, y: 0, width: 1000, height: 800 };
+    const selection = { x: 400, y: 200, width: 200, height: 100 };
+    toolbar.placeFor(selection, monitor);
+    assert.deepEqual(main.position, [120, 312]);
+    assert.deepEqual(style.position, [120, 382]);
+    toolbar.placeFor({ ...selection, y: 650 }, monitor);
+    assert.deepEqual(main.position, [120, 508]);
+    toolbar.placeFor(monitor, monitor);
+    assert.deepEqual(main.position, [120, 658]);
+    toolbar.placeFor({ ...selection, x: 0 }, monitor);
+    assert.deepEqual(main.position, [12, 312]);
+    const small = { x: 1000, y: 100, width: 404, height: 400 };
+    toolbar.placeFor(small, small);
+    assert.deepEqual(main.scale, [0.5, 0.5]);
+    assert.deepEqual(main.pivot, [0, 0]);
+    assert.deepEqual(main.position, [1012, 423]);
+    assert.deepEqual(style.position, [1012, 458]);
+    assert.equal(main.syncs, 5);
+    assert.equal(style.syncs, 5);
 });
 
-test('gradient control reflects selected supported annotation after undo, and shared preference otherwise', () => {
+test('perpendicular layout puts the style bar on a vertical edge of the selection', () => {
+    const { toolbar, signals, tips } = make();
+    const [main, style] = toolbar._surfaces;
+    const controls = [...style.bar.children];
+    toolbar.setLayout(true);
+    assert.equal(toolbar._sizeLabel.text, '3\npx');
+    assert.equal(style.bar.orientation, 1);
+    assert.equal(toolbar._sizeContent.orientation, 1);
+    assert.equal(toolbar._styleSeparators[0].style_class, 'mirx-separator-vertical');
+    assert.equal(main.bar.orientation, undefined);
+    toolbar.setTranslucency(25);
+    assert.equal(main.translucency, 25);
+    assert.equal(style.translucency, 25);
+    assert.equal(style.bar.children.length, controls.length);
+    assert.ok(controls.every((control) => style.bar.children.includes(control)));
+    const at = COLORS.length + 1;
+    assert.deepEqual(style.bar.children.slice(at, at + 3), [
+        toolbar._plus,
+        toolbar._sizeIndicatorActor,
+        toolbar._minus,
+    ]);
+    const monitor = { x: 0, y: 0, width: 1000, height: 800 };
+    toolbar.placeFor({ x: 100, y: 100, width: 300, height: 300 }, monitor);
+    assert.deepEqual(main.position, [12, 412]);
+    assert.deepEqual(style.position, [412, 0 + 12]);
+    assert.equal(tips.get(toolbar._gradient).side(), 'right');
+    toolbar.placeFor({ x: 600, y: 100, width: 390, height: 300 }, monitor);
+    assert.equal(tips.get(toolbar._gradient).side(), 'left');
+    assert.equal(style.position[0], 600 - 12 - 60);
+    toolbar.setLayout(false);
+    assert.equal(toolbar._sizeLabel.text, '3 px');
+    assert.deepEqual(style.bar.children, controls);
+    assert.equal(style.bar.orientation, 0);
+    assert.equal(tips.get(toolbar._gradient).side(), 'below');
+    assert.deepEqual(signals, []);
+});
+
+const animationMonitor = { x: 0, y: 0, width: 1000, height: 800 };
+const animationSelection = { x: 400, y: 200, width: 200, height: 100 };
+
+test('entrance uses staggered opacity only and restarts only for a new placement after hiding', () => {
     const { toolbar } = make();
-    const editor = {
-        annotations: [{ id: 1, type: 'rectangle', width: 3, color: '#ff0000', gradient: false }],
-        selectedId: 1,
-        tool: 'select',
-        sizeTarget: 'rectangle',
-        style: { color: '#ff0000', width: 3, gradient: true },
-    };
-    toolbar.update(editor);
-    assert.equal(toolbar._gradient.pseudo.has('checked'), false);
-    editor.annotations[0].gradient = true;
-    toolbar.update(editor);
-    assert.ok(toolbar._gradient.pseudo.has('checked'));
-    editor.annotations[0].gradient = false;
-    toolbar.update(editor);
-    assert.equal(toolbar._gradient.pseudo.has('checked'), false);
-    editor.annotations[0].type = 'highlighter';
-    toolbar.update(editor);
-    assert.ok(toolbar._gradient.pseudo.has('checked'));
-    editor.selectedId = null;
-    toolbar.update(editor);
-    assert.ok(toolbar._gradient.pseudo.has('checked'));
+    const [main, style] = toolbar._surfaces;
+    toolbar.placeFor(animationSelection, animationMonitor);
+    for (const [index, surface] of toolbar._surfaces.entries()) {
+        assert.equal(surface.eases.length, 1);
+        assert.equal(surface.eases[0].fromOpacity, 0);
+        assert.equal(surface.eases[0].opacity, 255);
+        assert.equal(surface.eases[0].duration, 150);
+        assert.equal(surface.eases[0].delay, index * 30);
+        assert.equal(surface.eases[0].scale_x, undefined);
+        assert.deepEqual(surface.scale, [1, 1]);
+    }
+    toolbar.placeFor({ ...animationSelection, y: 300 }, animationMonitor);
+    assert.equal(main.eases.length, 1);
+    assert.equal(style.eases.length, 1);
+
+    main.opacity = 100;
+    style.opacity = 50;
+    toolbar.hide();
+    toolbar.show(); // Export restores visibility directly.
+    assert.equal(main.opacity, 255);
+    assert.equal(style.opacity, 255);
+    assert.equal(main.eases.length, 1);
+    assert.ok(style.removedTransitions.includes('opacity'));
+
+    toolbar.hide();
+    toolbar.placeFor(animationSelection, animationMonitor);
+    assert.equal(main.eases.length, 2);
+    assert.equal(style.eases.length, 2);
+});
+
+test('control feedback preserves click regions and stable refreshes do not restart transitions', () => {
+    const { toolbar, signals } = make();
+    toolbar.placeFor(animationSelection, animationMonitor);
+    const blue = toolbar._inks.get('#0088ff');
+    const arrow = toolbar._tools.get('arrow');
+    blue.hover = true;
+    blue.emit('notify::hover');
+    assert.equal(blue.child.eases.at(-1).scale_x, 1.08);
+    assert.equal(blue.child.eases.at(-1).duration, 120);
+    assert.equal(blue.scale_x, 1);
+    blue.pressed = true;
+    blue.emit('notify::pressed');
+    assert.equal(blue.child.scale_x, 0.92);
+    blue.pressed = false;
+    blue.emit('notify::pressed');
+    assert.equal(blue.child.eases.at(-1).duration, 100);
+    assert.equal(blue.child.eases.at(-1).scale_x, 1.08);
+    toolbar.setInk('#0088ff');
+    assert.equal(blue.child.eases.at(-1).duration, 150);
+    assert.equal(blue.child.eases.at(-1).fromScale, 1.08 * 0.88);
+    blue.hover = false;
+    blue.emit('notify::hover');
+    assert.equal(blue.child.eases.at(-1).scale_x, 1);
+
+    toolbar.setTool('arrow');
+    assert.equal(arrow.child.eases.at(-1).fromScale, 0.88);
+    assert.equal(arrow.child.eases.at(-1).duration, 150);
+    const toolEases = arrow.child.eases.length;
+    const colorEases = blue.child.eases.length;
+    toolbar.setTool('arrow');
+    toolbar.setInk('#0088ff');
+    assert.equal(arrow.child.eases.length, toolEases);
+    assert.equal(blue.child.eases.length, colorEases);
+    toolbar.setTool('rectangle');
+    assert.equal(arrow.child.eases.at(-1).scale_x, 1);
+    assert.deepEqual(signals, []);
+
+    toolbar.setHistory(true, false);
+    toolbar._undo.pressed = true;
+    toolbar._undo.emit('notify::pressed');
+    toolbar._undo.pressed = false;
+    toolbar._undo.emit('notify::pressed');
+    const undoTransitions = toolbar._undo.child.removedTransitions.length;
+    toolbar.setHistory(true, false);
+    assert.equal(toolbar._undo.child.removedTransitions.length, undoTransitions);
+    toolbar.setHistory(false, false);
+    assert.equal(toolbar._undo.child.scale_x, 1);
+    toolbar._undo.pressed = true;
+    toolbar._undo.emit('notify::pressed');
+    assert.equal(toolbar._undo.child.scale_x, 1);
+
+    toolbar.setSizeSensitive(true);
+    toolbar._plus.pressed = true;
+    toolbar._plus.emit('notify::pressed');
+    toolbar._plus.pressed = false;
+    toolbar._plus.emit('notify::pressed');
+    const sizeTransitions = toolbar._plus.child.removedTransitions.length;
+    toolbar.setSizeSensitive(true);
+    assert.equal(toolbar._plus.child.removedTransitions.length, sizeTransitions);
+
+    toolbar._copyPill.pressed = true;
+    toolbar._copyPill.emit('notify::pressed');
+    assert.equal(toolbar._copyPill.child.scale_x, 0.92);
+    toolbar._copyPill.emit('clicked');
+    assert.deepEqual(signals, [['copy']]);
+});
+
+test('width dot maintains a fixed slot and only changes scale when the capped diameter changes', () => {
+    const { toolbar } = make();
+    toolbar.placeFor(animationSelection, animationMonitor);
+    toolbar.setSize(7);
+    assert.equal(toolbar._dot.eases.at(-1).scale_x, 7 / 16);
+    assert.equal(toolbar._dot.eases.at(-1).duration, 120);
+    assert.equal(toolbar._sizeLabel.text, '7 px');
+    assert.match(toolbar._sizeContent.children[0].style, /width: 16px; height: 16px;/);
+    toolbar.setSize(17);
+    assert.equal(toolbar._dot.eases.at(-1).scale_x, 1);
+    const count = toolbar._dot.eases.length;
+    toolbar.setSize(24);
+    toolbar.setInk('#00cc66');
+    assert.equal(toolbar._dot.eases.length, count);
+    assert.match(toolbar._dot.style, /#00cc66/);
+    assert.equal(toolbar._sizeLabel.text, '24 px');
+});
+
+test('reduced motion settles running transitions and subsequent feedback immediately', () => {
+    const { toolbar, settings } = make();
+    toolbar.placeFor(animationSelection, animationMonitor);
+    const main = toolbar._surfaces[0];
+    const green = toolbar._inks.get('#00cc66');
+    green.hover = true;
+    green.emit('notify::hover');
+    toolbar.setSize(8);
+    main.opacity = 120;
+    toolbar._dot.scale_x = 0.4;
+    green.child.scale_x = 1.04;
+    settings.enable_animations = false;
+    settings.emit('notify::enable-animations');
+    assert.equal(main.opacity, 255);
+    assert.equal(toolbar._dot.scale_x, 0.5);
+    assert.equal(green.child.scale_x, 1.08);
+    assert.ok(green.child.removedTransitions.includes('scale-x'));
+
+    const count = green.child.eases.length;
+    green.pressed = true;
+    green.emit('notify::pressed');
+    assert.equal(green.child.scale_x, 0.92);
+    green.pressed = false;
+    green.emit('notify::pressed');
+    toolbar.setInk('#00cc66');
+    assert.equal(green.child.scale_x, 1.08);
+    assert.equal(green.child.eases.length, count);
+    toolbar.setSize(4);
+    assert.equal(toolbar._dot.scale_x, 0.25);
+    toolbar.hide();
+    toolbar.placeFor(animationSelection, animationMonitor);
+    assert.equal(main.eases.length, 1);
+    assert.equal(main.opacity, 255);
+    toolbar.emit('destroy');
+    assert.equal(settings.handlers.get('notify::enable-animations').length, 0);
+    assert.equal(toolbar.handlers.get('notify::visible').length, 0);
+
+    const reduced = make(1, { animations: false }).toolbar;
+    reduced.placeFor(animationSelection, animationMonitor);
+    assert.ok(reduced._surfaces.every((surface) => surface.opacity === 255 && surface.eases.length === 0));
+});
+
+test('setButtonOpacity applies inline glass fill to active controls and reacts to hover and pressed', () => {
+    const { toolbar } = make();
+    const arrow = toolbar._tools.get('arrow');
+    const rectangle = toolbar._tools.get('rectangle');
+    // Default state: copy pill filled, insensitive step buttons, unchecked tool and gradient cleared.
+    assert.equal(toolbar._copyPill.style, 'background-color: rgba(255, 255, 255, 0.28);');
+    assert.equal(toolbar._savePill.style, undefined);
+    assert.equal(toolbar._minus.style, '');
+    assert.equal(toolbar._plus.style, '');
+    assert.equal(arrow.style, undefined);
+    assert.equal(toolbar._gradient.style, undefined);
+
+    // Enable step buttons, check a tool and gradient.
+    toolbar.setSizeSensitive(true);
+    toolbar.setTool('arrow');
+    toolbar.setGradient(true);
+    assert.equal(toolbar._minus.style, 'background-color: rgba(255, 255, 255, 0.28);');
+    assert.equal(toolbar._plus.style, 'background-color: rgba(255, 255, 255, 0.28);');
+    assert.equal(arrow.style, 'background-color: rgba(255, 255, 255, 0.28);');
+    assert.equal(rectangle.style, undefined);
+    assert.equal(toolbar._gradient.style, 'background-color: rgba(255, 255, 255, 0.28);');
+
+    // Update opacity and check hover/pressed alphas including copyPressed.
+    toolbar.setButtonOpacity(40);
+    assert.equal(toolbar._minus.style, 'background-color: rgba(255, 255, 255, 0.4);');
+    assert.equal(toolbar._plus.style, 'background-color: rgba(255, 255, 255, 0.4);');
+    assert.equal(arrow.style, 'background-color: rgba(255, 255, 255, 0.4);');
+    assert.equal(toolbar._gradient.style, 'background-color: rgba(255, 255, 255, 0.4);');
+    assert.equal(toolbar._copyPill.style, 'background-color: rgba(255, 255, 255, 0.4);');
+
+    arrow.hover = true;
+    arrow.emit('notify::hover');
+    assert.equal(arrow.style, 'background-color: rgba(255, 255, 255, 0.48);');
+    arrow.pressed = true;
+    arrow.emit('notify::pressed');
+    assert.equal(arrow.style, 'background-color: rgba(255, 255, 255, 0.56);');
+    arrow.pressed = false;
+    arrow.hover = false;
+    arrow.emit('notify::pressed');
+    assert.equal(arrow.style, 'background-color: rgba(255, 255, 255, 0.4);');
+
+    toolbar._copyPill.hover = true;
+    toolbar._copyPill.emit('notify::hover');
+    assert.equal(toolbar._copyPill.style, 'background-color: rgba(255, 255, 255, 0.48);');
+    toolbar._copyPill.pressed = true;
+    toolbar._copyPill.emit('notify::pressed');
+    assert.equal(toolbar._copyPill.style, 'background-color: rgba(255, 255, 255, 0.32);');
+    toolbar._copyPill.pressed = false;
+    toolbar._copyPill.hover = false;
+    toolbar._copyPill.emit('notify::pressed');
+
+    // Disabling step buttons or unchecking clears inline style.
+    toolbar.setSizeSensitive(false);
+    assert.equal(toolbar._minus.style, '');
+    assert.equal(toolbar._plus.style, '');
+    toolbar._minus.hover = true;
+    toolbar._minus.emit('notify::hover');
+    assert.equal(toolbar._minus.style, '');
+    toolbar.setTool('rectangle');
+    assert.equal(arrow.style, '');
+    assert.equal(rectangle.style, 'background-color: rgba(255, 255, 255, 0.4);');
+    toolbar.setGradient(false);
+    assert.equal(toolbar._gradient.style, '');
+    toolbar.setPrimaryAction('save');
+    assert.equal(toolbar._copyPill.style, '');
+    assert.equal(toolbar._savePill.style, 'background-color: rgba(255, 255, 255, 0.4);');
+
+    // Calling setButtonOpacity with the same effective value is a no-op.
+    let styleWrites = 0;
+    const descriptor = Object.getOwnPropertyDescriptor(toolbar._savePill, 'style');
+    let savedStyle = toolbar._savePill.style;
+    Object.defineProperty(toolbar._savePill, 'style', {
+        configurable: true,
+        get: () => savedStyle,
+        set: (value) => {
+            styleWrites += 1;
+            savedStyle = value;
+        },
+    });
+    toolbar.setButtonOpacity(40);
+    assert.equal(styleWrites, 0);
+    if (descriptor) Object.defineProperty(toolbar._savePill, 'style', descriptor);
+    else {
+        delete toolbar._savePill.style;
+        toolbar._savePill.style = savedStyle;
+    }
 });

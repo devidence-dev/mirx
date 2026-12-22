@@ -421,7 +421,17 @@ test('rectangle pointer motions update only draft geometry and repaint no legacy
         _controlAt: () => null,
         snapshot: { monitors: editor.monitors },
         actor: { set_cursor_type() {} },
-        _toolbar: { update() {}, place() {} },
+        _toolbar: {
+            setTool() {},
+            setInk() {},
+            setSize() {},
+            setSizeSensitive() {},
+            setGradient() {},
+            setHistory() {},
+            setPrimaryAction() {},
+            placeFor() {},
+        },
+        enterAction: () => 'copy',
         _dimensions: {
             show() {},
             get_preferred_width: () => [0, 1],

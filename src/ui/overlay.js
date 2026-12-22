@@ -4,6 +4,7 @@ import Shell from 'gi://Shell';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import { supportsGradient } from '../core/editor.js';
 import { rectAt, handles, physicalRect, snapToGrid } from '../core/geometry.js';
 import { textFont } from '../rendering/annotations.js';
 import { AlignmentGuides } from './alignmentGuides.js';
@@ -11,7 +12,7 @@ import { AnnotationActors } from './annotationActors.js';
 import { cursorFor } from './cursorModel.js';
 import { decorationRect, DecorationActors } from './decorations.js';
 import { Magnifier } from './magnifier.js';
-import { Toolbar } from './toolbar.js';
+import { GlassToolbar } from './glassToolbar.js';
 import { toolForKey } from './toolbarModel.js';
 import { Tooltip } from './tooltip.js';
 
@@ -45,10 +46,23 @@ function arrowDelta(symbol) {
     }
 }
 
+function isCtrlKey(symbol) {
+    return symbol === Clutter.KEY_Control_L || symbol === Clutter.KEY_Control_R;
+}
+
 /** Translates Shell events into editor actions, and presents the frozen session. */
 export class Overlay {
-    constructor({ snapshot, editor, onCancel, onExport, enterAction, iconDir, perfLog = () => false }) {
-        Object.assign(this, { snapshot, editor, onCancel, onExport, enterAction, perfLog });
+    constructor({
+        snapshot,
+        editor,
+        onCancel,
+        onExport,
+        enterAction,
+        iconDir,
+        toolbarAppearance,
+        perfLog = () => false,
+    }) {
+        Object.assign(this, { snapshot, editor, onCancel, onExport, enterAction, toolbarAppearance, perfLog });
         this._busy = false;
         this._dragging = false;
         this._selectionDrag = false;
@@ -61,7 +75,8 @@ export class Overlay {
         const width = global.stage.width,
             height = global.stage.height;
         this.actor = new St.Widget({ name: 'mirx-overlay', reactive: true, can_focus: true, width, height });
-        this.actor.add_child(new Clutter.Actor({ content: snapshot.content, width, height }));
+        this._capture = new Clutter.Actor({ content: snapshot.content, width, height });
+        this.actor.add_child(this._capture);
         this._shades = [0, 1, 2, 3].map(() => new St.Widget({ style_class: 'mirx-shade' }));
         this._shades.forEach((shade) => {
             this.actor.add_child(shade);
@@ -110,28 +125,38 @@ export class Overlay {
             this._refresh();
         };
         this._tooltip = new Tooltip({ monitor: () => this.editor.monitor });
-        this._toolbar = new Toolbar({
-            iconDir,
-            tooltip: this._tooltip,
-            primaryAction: () => this.enterAction(),
-            onTool: (tool) => change(() => editor.setTool(tool)),
-            onStyle: (style) => change(() => editor.setStyle(style)),
-            onUndo: () => change(() => editor.undo()),
-            onRedo: () => change(() => editor.redo()),
-            onExport: (action) => this._export(action),
-            onCancel,
-        });
-        this.actor.add_child(this._toolbar.actor);
+        this._toolbar = new GlassToolbar({ iconDir, tooltip: this._tooltip, capture: this._capture });
+        this._toolbar.connect('tool-changed', (_toolbar, tool) => change(() => editor.setTool(tool)));
+        this._toolbar.connect('ink-changed', (_toolbar, color) => change(() => editor.setStyle({ color })));
+        this._toolbar.connect('size-changed', (_toolbar, width) => change(() => editor.setStyle({ width })));
+        this._toolbar.connect('gradient-changed', (_toolbar, gradient) => change(() => editor.setStyle({ gradient })));
+        this._toolbar.connect('undo', () => change(() => editor.undo()));
+        this._toolbar.connect('redo', () => change(() => editor.redo()));
+        this._toolbar.connect('copy', () => this._export('copy'));
+        this._toolbar.connect('save', () => this._export('save'));
+        this._toolbar.connect('close', onCancel);
+        this._toolbar.hide();
+        this.actor.add_child(this._toolbar);
         this.actor.add_child(this._tooltip.actor);
         this._magnifier = new Magnifier(snapshot, width, height);
         this.actor.add_child(this._magnifier.actor);
         this.actor.connect('button-press-event', (_actor, event) => this._press(event));
         this.actor.connect('button-release-event', (_actor, event) => this._release(event));
         this.actor.connect('motion-event', (_actor, event) => this._motion(event));
+        // Clutter emits key-focus-out before replacing the stage's key focus.
+        this._focusChangedId = global.stage.connect('notify::key-focus', () => {
+            const focus = global.stage.key_focus;
+            if (!focus || !this.actor.contains(focus)) this._clearCtrlSelect();
+        });
+        this.actor.connect('notify::visible', () => {
+            if (!this.actor.visible) this._clearCtrlSelect();
+        });
         this.actor.connect('captured-event', (_actor, event) => {
-            if (event.type() === Clutter.EventType.KEY_PRESS) return this._key(event);
-            if (this._dragging && event.type() === Clutter.EventType.MOTION) return this._motion(event);
-            if (this._dragging && event.type() === Clutter.EventType.BUTTON_RELEASE) return this._release(event);
+            const type = event.type();
+            if (type === Clutter.EventType.KEY_PRESS) return this._key(event);
+            if (type === Clutter.EventType.KEY_RELEASE) return this._keyRelease(event);
+            if (this._dragging && type === Clutter.EventType.MOTION) return this._motion(event);
+            if (this._dragging && type === Clutter.EventType.BUTTON_RELEASE) return this._release(event);
             return Clutter.EVENT_PROPAGATE;
         });
     }
@@ -164,13 +189,13 @@ export class Overlay {
 
     _isControl(event) {
         const source = global.stage.get_event_actor(event);
-        return this._toolbar.actor.contains(source) || this._textEdit?.actor.contains(source);
+        return this._toolbar.contains(source) || this._textEdit?.actor.contains(source);
     }
 
     _controlAt(source) {
         if (this._textEdit?.actor.contains(source)) return 'text';
-        if (!this._toolbar.actor.contains(source)) return null;
-        for (let actor = source; actor && actor !== this._toolbar.actor; actor = actor.get_parent()) {
+        if (!this._toolbar.contains(source)) return null;
+        for (let actor = source; actor && actor !== this._toolbar; actor = actor.get_parent()) {
             if (actor instanceof St.Button && actor.reactive && !actor.has_style_pseudo_class('insensitive'))
                 return 'button';
         }
@@ -243,7 +268,9 @@ export class Overlay {
         const enter = [Clutter.KEY_Return, Clutter.KEY_KP_Enter].includes(symbol);
         if (this._dragging && symbol !== Clutter.KEY_Escape) return Clutter.EVENT_STOP;
         if (this._textEdit) return this._textKey(symbol, enter, shift);
-        if (symbol === Clutter.KEY_Escape) {
+        if (isCtrlKey(symbol)) {
+            this.editor.setCtrlSelect(true);
+        } else if (symbol === Clutter.KEY_Escape) {
             if (this.editor.escape() === 'close') {
                 this.onCancel();
                 return Clutter.EVENT_STOP;
@@ -255,6 +282,19 @@ export class Overlay {
         // An export shortcut may close the overlay before it returns.
         if (!this._destroyed) this._refresh();
         return Clutter.EVENT_STOP;
+    }
+
+    _keyRelease(event) {
+        if (!isCtrlKey(event.get_key_symbol())) return Clutter.EVENT_PROPAGATE;
+        this.editor.setCtrlSelect(false);
+        if (!this._destroyed) this._refresh();
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    _clearCtrlSelect() {
+        if (this._destroyed || !this.editor?.ctrlSelect) return;
+        this.editor.setCtrlSelect(false);
+        this._refresh();
     }
 
     _textKey(symbol, enter, shift) {
@@ -318,6 +358,7 @@ export class Overlay {
     }
 
     _startText(point, id = null) {
+        this.editor.setCtrlSelect(false);
         const annotation = this.editor.annotations.find((a) => a.id === id);
         const style = annotation ?? this.editor.style;
         const position = annotation ? { x: annotation.x1, y: annotation.y1 } : point;
@@ -433,16 +474,38 @@ export class Overlay {
         }
     }
 
+    _refreshToolbar(selection, monitor) {
+        const { editor, _toolbar: toolbar } = this;
+        const selected = editor.annotations.find((a) => a.id === editor.selectedId);
+        const primaryAction = this.enterAction();
+        toolbar.setTool(editor.tool);
+        toolbar.setInk((selected ?? editor.style).color);
+        toolbar.setSize(
+            selected?.width ?? (editor.sizeTarget ? editor.style.width : (editor.fallbackWidth ?? editor.style.width)),
+        );
+        toolbar.setSizeSensitive(Boolean(editor.sizeTarget));
+        toolbar.setGradient(
+            Boolean(selected && supportsGradient(selected.type) ? selected.gradient : editor.style.gradient),
+        );
+        toolbar.setPrimaryAction(primaryAction);
+        toolbar.setHistory(editor.history.canUndo, editor.history.canRedo);
+        const appearance = this.toolbarAppearance?.();
+        if (appearance) {
+            toolbar.setLayout(appearance.perpendicular);
+            toolbar.setTranslucency(appearance.translucency);
+            toolbar.setButtonOpacity(appearance.buttonOpacity);
+        }
+        const placement = JSON.stringify([selection, monitor, primaryAction, appearance?.perpendicular]);
+        if (placement !== this._placedFor) {
+            toolbar.placeFor(selection, monitor);
+            this._placedFor = placement;
+        }
+    }
+
     _refresh() {
         const { selection, monitor } = this.editor;
         if (selection) {
-            this._toolbar.update(this.editor);
-            // The toolbar size follows the tool and style labels, so those also trigger a new placement.
-            const placement = JSON.stringify([selection, this.editor.tool, this.editor.style, this.editor.selectedId]);
-            if (placement !== this._placedFor) {
-                this._toolbar.place(selection, monitor);
-                this._placedFor = placement;
-            }
+            this._refreshToolbar(selection, monitor);
             const physical = physicalRect(selection, monitor.scale);
             this._dimensions.text = `${physical.width} × ${physical.height}`;
             this._dimensions.show();
@@ -455,7 +518,7 @@ export class Overlay {
             this._hint.hide();
         } else {
             this._placedFor = null;
-            this._toolbar.actor.hide();
+            this._toolbar.hide();
             this._tooltip.hideNow();
             const m = rectAt(this.snapshot.monitors, this._point) ?? this.snapshot.monitors[0];
             this._hint.set_position(m.x + 20, m.y + 20);
@@ -466,7 +529,7 @@ export class Overlay {
         const aidVisible =
             !this._busy &&
             !this._textEdit &&
-            (!this.editor.tool || this.editor.tool === 'select' || this._selectionDrag) &&
+            (!this.editor.tool || this.editor.selecting || this._selectionDrag) &&
             (!selection || this._selectionDrag);
         this._magnifier.update(aidPoint, pointerMonitor, aidVisible);
         this._guides.update(aidPoint, pointerMonitor, aidVisible);
@@ -475,7 +538,7 @@ export class Overlay {
         this._control = this._controlAt(source);
         const cursor = cursorFor({
             target: this.editor.hitTarget(this._point),
-            tool: this.editor.tool,
+            tool: this.editor.selecting ? 'select' : this.editor.tool,
             interaction: this.editor.interaction,
             interactionHandle: this.editor.interactionHandle,
             control: this._control,
@@ -509,7 +572,7 @@ export class Overlay {
             this._dimensions,
             this._hint,
             this._error,
-            this._toolbar.actor,
+            this._toolbar,
             this._tooltip.actor,
             this._magnifier.actor,
             this._textEdit?.actor,
@@ -533,7 +596,10 @@ export class Overlay {
 
     setBusy(busy) {
         this._busy = busy;
-        if (busy) this._tooltip.hideNow();
+        if (busy) {
+            this._tooltip.hideNow();
+            this.editor.setCtrlSelect(false);
+        }
         this._refresh();
     }
 
@@ -548,6 +614,10 @@ export class Overlay {
     destroy() {
         if (this._destroyed) return;
         this._destroyed = true;
+        if (this._focusChangedId) {
+            global.stage.disconnect(this._focusChangedId);
+            this._focusChangedId = 0;
+        }
         if (this._focusGroup) {
             global.focus_manager.remove_group(this.actor);
             this._focusGroup = false;

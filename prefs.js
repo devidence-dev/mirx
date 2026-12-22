@@ -1,18 +1,23 @@
 import Adw from 'gi://Adw';
 import Gdk from 'gi://Gdk';
 import Gtk from 'gi://Gtk';
+import { normalizeAppearance } from './src/core/editor.js';
+import { readAppearance, readToolbarAppearance } from './src/platform/appearanceSettings.js';
+import { DEFAULT_BUTTON_OPACITY, DEFAULT_TRANSLUCENCY } from './src/ui/toolbarModel.js';
+import { createToolbarPreview } from './src/ui/toolbarPreview.js';
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 export default class MirxPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
+        window.set_default_size(760, 700);
         const signalIds = [];
         const watch = (signal, callback) => signalIds.push(settings.connect(signal, callback));
         window.connect('close-request', () => {
             for (const id of signalIds.splice(0)) settings.disconnect(id);
             return false;
         });
-        const page = new Adw.PreferencesPage();
+        const page = new Adw.PreferencesPage({ title: 'General', icon_name: 'preferences-system-symbolic' });
         const general = new Adw.PreferencesGroup({ title: 'Capture' });
         page.add(general);
         window.add(page);
@@ -135,5 +140,80 @@ export default class MirxPreferences extends ExtensionPreferences {
             width.value = settings.get_int('default-width');
         });
         appearance.add(width);
+
+        this._addToolbarPage(window, settings, watch);
+    }
+
+    _addToolbarPage(window, settings, watch) {
+        const page = new Adw.PreferencesPage({ title: 'Toolbar', icon_name: 'view-grid-symbolic' });
+        const group = new Adw.PreferencesGroup({ title: 'Appearance' });
+        page.add(group);
+        window.add(page);
+
+        const perpendicular = new Adw.SwitchRow({
+            title: 'Perpendicular color bar',
+            subtitle: 'Arrange the color and style controls at a right angle to the tools.',
+        });
+        const addPercentSlider = (title, key, defaultValue) => {
+            const row = new Adw.ActionRow({ title });
+            const scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1);
+            scale.set_size_request(180, -1);
+            scale.tooltip_text = title;
+            scale.set_draw_value(true);
+            scale.set_value_pos(Gtk.PositionType.RIGHT);
+            scale.set_format_value_func((_scale, value) => `${Math.round(value)}%`);
+            scale.add_mark(defaultValue, Gtk.PositionType.BOTTOM, 'Default');
+            scale.valign = Gtk.Align.CENTER;
+            scale.hexpand = true;
+            scale.connect('value-changed', () => {
+                let value = Math.round(scale.get_value());
+                // Magnetic stop: values next to the default land exactly on it.
+                if (Math.abs(value - defaultValue) <= 2) value = defaultValue;
+                if (scale.get_value() !== value) scale.set_value(value);
+                if (settings.get_int(key) !== value) settings.set_int(key, value);
+            });
+            row.add_suffix(scale);
+            group.add(row);
+            return scale;
+        };
+        group.add(perpendicular);
+        const slider = addPercentSlider('Glass translucency', 'toolbar-translucency', DEFAULT_TRANSLUCENCY);
+        const buttonOpacitySlider = addPercentSlider(
+            'Button highlight',
+            'toolbar-button-opacity',
+            DEFAULT_BUTTON_OPACITY,
+        );
+
+        const sample = () => ({
+            ...readToolbarAppearance(settings),
+            primaryAction: settings.get_string('enter-action'),
+            ...normalizeAppearance(readAppearance(settings)),
+        });
+        const preview = createToolbarPreview(`${this.path}/icons/tools`, sample());
+        const previewGroup = new Adw.PreferencesGroup({ title: 'Preview' });
+        previewGroup.add(preview.actor);
+        page.add(previewGroup);
+        const update = () => {
+            const value = sample();
+            perpendicular.active = value.perpendicular;
+            slider.set_value(value.translucency);
+            buttonOpacitySlider.set_value(value.buttonOpacity);
+            preview.update(value);
+        };
+        update();
+        perpendicular.connect('notify::active', () => {
+            if (settings.get_boolean('toolbar-perpendicular') !== perpendicular.active)
+                settings.set_boolean('toolbar-perpendicular', perpendicular.active);
+        });
+        for (const key of [
+            'toolbar-perpendicular',
+            'toolbar-translucency',
+            'toolbar-button-opacity',
+            'enter-action',
+            'default-color',
+            'default-width',
+            'annotation-gradient',
+        ])
+            watch(`changed::${key}`, update);
     }
 }

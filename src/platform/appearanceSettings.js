@@ -20,3 +20,11 @@ export function writeAppearance(settings, makeVariant, patch) {
         write(settings.set_value('tool-widths', makeVariant('a{si}', widths)));
     }
 }
+
+export function readToolbarAppearance(settings) {
+    return {
+        translucency: settings.get_int('toolbar-translucency'),
+        buttonOpacity: settings.get_int('toolbar-button-opacity'),
+        perpendicular: settings.get_boolean('toolbar-perpendicular'),
+    };
+}

@@ -1,6 +1,30 @@
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 
+function tooltipPosition(extents, monitor, width, height, preferredSide) {
+    const x1 = extents.origin.x,
+        y1 = extents.origin.y;
+    const x2 = x1 + extents.size.width,
+        y2 = y1 + extents.size.height;
+
+    let x = (x1 + x2 - width) / 2;
+    let y = (y1 + y2 - height) / 2;
+    if (preferredSide === 'left') {
+        x = x1 - width - 8;
+        if (x < monitor.x) x = x2 + 8;
+    } else if (preferredSide === 'right') {
+        x = x2 + 8;
+        if (x + width > monitor.x + monitor.width) x = x1 - width - 8;
+    } else {
+        y = preferredSide === 'above' ? y1 - height - 8 : y2 + 8;
+        if (preferredSide === 'above' && y < monitor.y) y = y2 + 8;
+        if (preferredSide !== 'above' && y + height > monitor.y + monitor.height) y = y1 - height - 8;
+    }
+    x = Math.max(monitor.x, Math.min(x, monitor.x + monitor.width - width));
+    y = Math.max(monitor.y, Math.min(y, monitor.y + monitor.height - height));
+    return [x, y];
+}
+
 export class Tooltip {
     constructor({ monitor }) {
         this.actor = new St.Label({ style_class: 'mirx-tooltip', reactive: false, visible: false, opacity: 0 });
@@ -64,17 +88,8 @@ export class Tooltip {
         const [, naturalHeight] = this.actor.get_preferred_height(width);
         const height = Math.min(naturalHeight, monitor.height);
         if (height < naturalHeight) this.actor.set_height(height);
-        const x1 = extents.origin.x,
-            y1 = extents.origin.y;
-        const x2 = x1 + extents.size.width,
-            y2 = y1 + extents.size.height;
-        let x = (x1 + x2 - width) / 2;
-        let y = side === 'above' ? y1 - height - 8 : y2 + 8;
-        if (side === 'above' && y < monitor.y) y = y2 + 8;
-        if (side !== 'above' && y + height > monitor.y + monitor.height) y = y1 - height - 8;
-        x = Math.max(monitor.x, Math.min(x, monitor.x + monitor.width - width));
-        y = Math.max(monitor.y, Math.min(y, monitor.y + monitor.height - height));
-        this.actor.set_position(x, y);
+        const preferredSide = typeof side === 'function' ? side() : side;
+        this.actor.set_position(...tooltipPosition(extents, monitor, width, height, preferredSide));
         this.actor.show();
         this.actor.ease({ opacity: 255, duration: 150 });
     }

@@ -107,8 +107,10 @@ const START_LIGHTNESS_BOOST = 0.04;
 // Both ends are lifted to a vivid pastel so the sweep stays visible on dark content.
 const MIN_LIGHTNESS = 0.62;
 // Purples would end in the same hot pink as red; start them bluer and stop at magenta instead.
-const PURPLE_START_SHIFT = -12;
-const PURPLE_ROTATION = 28;
+const PURPLE_START_SHIFT = -20;
+const PURPLE_ROTATION = 45;
+// Purple hues sit close together, so the start is also lighter to widen the visible sweep.
+const PURPLE_START_LIGHTNESS_BOOST = 0.08;
 
 function rgbToHsl([r, g, b]) {
     const max = Math.max(r, g, b),
@@ -137,7 +139,10 @@ export function gradientShades(hex) {
     if (s === 0) return { from: color, to: color };
     const lift = Math.max(l, MIN_LIGHTNESS);
     if (h >= 250 && h < 300)
-        return { from: hslToRgb([h + PURPLE_START_SHIFT, s, lift]), to: hslToRgb([h + PURPLE_ROTATION, s, lift]) };
+        return {
+            from: hslToRgb([h + PURPLE_START_SHIFT, s, Math.min(1, lift + PURPLE_START_LIGHTNESS_BOOST)]),
+            to: hslToRgb([h + PURPLE_ROTATION, s, lift]),
+        };
     const rotation = h < 90 || h >= 300 ? WARM_ROTATION : COOL_ROTATION;
     return {
         from: hslToRgb([h, s, Math.min(1, lift + START_LIGHTNESS_BOOST)]),

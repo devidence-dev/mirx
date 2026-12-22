@@ -8,77 +8,49 @@ function rule(name) {
     assert.ok(match, `missing ${name}`);
     return match[1];
 }
-function contrast(rgb) {
-    const luminance = rgb
-        .map((v) => {
-            const c = v / 255;
-            return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-        })
-        .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
-    return 1.05 / (luminance + 0.05);
-}
-function color(ruleText, property) {
-    const match = ruleText.match(
-        new RegExp(`${property}:\\s*rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)`),
-    );
-    assert.ok(match, `missing ${property}`);
-    return [...match.slice(1, 4).map(Number), match[4] === undefined ? 1 : Number(match[4])];
-}
-function compose([red, green, blue, alpha], backdrop) {
-    return [red, green, blue].map((v, i) => v * alpha + backdrop[i] * (1 - alpha));
-}
-
-test('toolbar tokens and legible tints', () => {
+test('glass toolbar rules use Shell-compatible properties and rounded controls', () => {
     for (const name of [
         'mirx-toolbar',
-        'mirx-toolbar-solid',
-        'mirx-row',
-        'mirx-group',
-        'mirx-divider',
-        'mirx-button',
-        'mirx-icon-button',
+        'mirx-glass-shadow',
+        'mirx-glass',
+        'mirx-btn',
+        'mirx-separator',
+        'mirx-copy',
+        'mirx-size',
         'mirx-swatch',
-        'mirx-primary',
+        'mirx-dot',
         'mirx-tooltip',
     ])
         rule(name);
-    assert.doesNotMatch(css, /backdrop-filter/);
+    assert.doesNotMatch(css, /var\(|--|calc\(|linear-gradient\(|backdrop-filter|hsl\(|#[0-9a-f]{8}\b|\{[^}]*\{/i);
     for (const match of css.matchAll(/box-shadow:\s*([^;]+);/g)) {
         assert.doesNotMatch(match[1].replace(/rgba?\([^)]*\)/g, ''), /,/);
     }
-    assert.match(rule('mirx-toolbar'), /color:\s*#ffffff/);
-    for (const state of ['hover', 'active', 'checked', 'focus', 'disabled']) rule(`mirx-button:${state}`);
-    for (const [card, backdrop] of [
-        ['mirx-toolbar', 255 * 0.75],
-        ['mirx-toolbar-solid', 255],
-    ]) {
-        for (const stop of ['start', 'end']) {
-            const surface = compose(color(rule(card), `background-gradient-${stop}`), [backdrop, backdrop, backdrop]);
-            for (const button of [
-                'mirx-button',
-                'mirx-button:hover',
-                'mirx-button:active',
-                'mirx-button:checked',
-                'mirx-primary',
-                'mirx-primary:hover',
-                'mirx-primary:active',
-            ]) {
-                const ratio = contrast(compose(color(rule(button), 'background-color'), surface));
-                assert.ok(ratio >= 3, `${card} ${stop} ${button}: ${ratio}`);
-            }
-        }
-    }
+    for (const name of ['mirx-glass', 'mirx-glass-shadow']) assert.match(rule(name), /border-radius:\s*30px/);
+    for (const name of ['mirx-btn', 'mirx-copy', 'mirx-swatch', 'mirx-dot'])
+        assert.match(rule(name), /border-radius:\s*999px/);
+    for (const state of ['hover', 'active', 'focus', 'insensitive']) rule(`mirx-btn:${state}`);
+    // St adds 1 px on either side, giving 42 px outer buttons and a 42 px pill.
+    assert.match(rule('mirx-btn'), /width:\s*40px;\s*height:\s*40px/);
+    assert.match(rule('mirx-copy'), /height:\s*40px/);
+    assert.match(rule('mirx-step'), /width:\s*30px;\s*height:\s*30px/);
+    assert.match(rule('mirx-swatch'), /width:\s*30px;\s*height:\s*30px/);
 });
 
-test('swatch is a circle and the label button is gone', () => {
-    // Size comes from toolbar.js (actor width/height); the radius must be exactly half of it.
-    const size = Number(/const SWATCH_SIZE = (\d+);/.exec(readFileSync('src/ui/toolbar.js', 'utf8'))[1]);
-    assert.equal(size, 28);
-    assert.match(rule('mirx-swatch'), new RegExp(`border-radius:\\s*${size / 2}px`));
-    assert.doesNotMatch(rule('mirx-swatch'), /(?:^|[\s;])(?:width|height)\s*:/);
-    assert.match(rule('mirx-swatch'), /padding:\s*0;/);
-    assert.match(rule('mirx-swatch'), /border:\s*2px solid/);
-    assert.doesNotMatch(css, /mirx-label-button/);
+test('swatch dot gradients end at the seven MIRX annotation colours', () => {
+    const palette = {
+        red: '#ff0000',
+        yellow: '#ffcc00',
+        green: '#00cc66',
+        blue: '#0088ff',
+        violet: '#cc55ff',
+        white: '#ffffff',
+        black: '#000000',
+    };
+    for (const [name, color] of Object.entries(palette)) {
+        assert.match(rule(`mirx-dot-${name}`), new RegExp(`background-gradient-end:\\s*${color}`));
+        rule(`mirx-swatch-${name}:checked`);
+    }
 });
 
 test('frame and handle dimensions', () => {
@@ -90,4 +62,32 @@ test('frame and handle dimensions', () => {
     assert.match(rule('mirx-handle'), /width:\s*10px/);
     assert.match(rule('mirx-handle'), /height:\s*10px/);
     assert.match(rule('mirx-handle'), /border-radius:\s*5px/);
+});
+
+test('active tool and primary pill use light glass styling with white foreground and border', () => {
+    assert.match(rule('mirx-btn'), /border:\s*1px solid transparent/);
+    const checked = rule('mirx-tool:checked');
+    assert.match(checked, /background-color:\s*rgba\(255, 255, 255, 0\.30?\)/);
+    assert.doesNotMatch(checked, /background-color:\s*#ffffff/i);
+    assert.match(checked, /color:\s*#ffffff/i);
+    assert.match(checked, /border:\s*1px solid rgba\(255, 255, 255, 0\.35\)/);
+    assert.doesNotMatch(checked, /box-shadow:/);
+    assert.match(rule('mirx-tool:checked:hover'), /background-color:\s*rgba\(255, 255, 255, 0\.38\)/);
+    assert.match(rule('mirx-tool:checked:focus'), /box-shadow:\s*inset 0 0 0 2px rgba\(255, 255, 255, 0\.85\)/);
+
+    const copy = rule('mirx-copy');
+    assert.match(copy, /background-color:\s*rgba\(255, 255, 255, 0\.28\)/);
+    assert.doesNotMatch(copy, /background-color:\s*#ffffff/i);
+    assert.match(copy, /color:\s*#ffffff/i);
+    assert.match(copy, /border:\s*1px solid rgba\(255, 255, 255, 0\.35\)/);
+    assert.match(rule('mirx-copy:hover'), /background-color:\s*rgba\(255, 255, 255, 0\.36\)/);
+    assert.match(rule('mirx-copy:active'), /background-color:\s*rgba\(255, 255, 255, 0\.20?\)/);
+    assert.match(rule('mirx-copy:focus'), /box-shadow:\s*inset 0 0 0 2px rgba\(255, 255, 255, 0\.85\)/);
+});
+
+test('vertical glass separators turn across the bar and the width indicator becomes a narrow stacked chip', () => {
+    assert.match(rule('mirx-glass-vertical'), /padding:\s*10px 8px/);
+    assert.match(rule('mirx-separator-vertical'), /width:\s*24px;\s*height:\s*1px/);
+    assert.match(rule('mirx-size-vertical'), /width:\s*46px;\s*height:\s*80px/);
+    assert.match(rule('mirx-size-label-vertical'), /min-width:\s*0/);
 });

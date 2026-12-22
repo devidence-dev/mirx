@@ -267,3 +267,10 @@ float outline = 1.0 - step(1.5, d);
 vec4 edge = vec4(vec3(0.04), 1.0) * 0.85;
 cogl_color_out = (vec4(1.0) * core + edge * (outline - core)) * cogl_color_in.a;
 `;
+
+export const ROUNDED_MASK_DECLARATIONS = 'uniform vec2 size; uniform float radius;';
+
+export const ROUNDED_MASK_CODE = `vec2 p = cogl_tex_coord_in[0].xy * size;
+vec2 q = abs(p - size * 0.5) - (size * 0.5 - vec2(radius));
+float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+cogl_color_out *= clamp(0.5 - d, 0.0, 1.0);`;

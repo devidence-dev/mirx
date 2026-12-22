@@ -176,6 +176,7 @@ export class Editor {
         this.annotations = [];
         this.selectedId = null;
         this.tool = null;
+        this.ctrlSelect = false;
         const appearance = normalizeAppearance({ color, width, gradient, toolWidths });
         this.fallbackWidth = appearance.width;
         this.toolWidths = appearance.toolWidths;
@@ -211,6 +212,10 @@ export class Editor {
         return Boolean(this.style.gradient) && supportsGradient(type);
     }
 
+    get selecting() {
+        return this.tool === 'select' || this.ctrlSelect;
+    }
+
     get interaction() {
         return this._gesture?.kind ?? null;
     }
@@ -222,8 +227,8 @@ export class Editor {
     hitTarget(point) {
         if (!this.selection) return { kind: 'none' };
         const selectionHandle = handleAt(this.selection, point);
-        if (this.tool === null) return this._hitIdle(point, selectionHandle);
-        if (this.tool !== 'select') return this._hitDrawing(point, selectionHandle);
+        if (!this.selecting && this.tool === null) return this._hitIdle(point, selectionHandle);
+        if (!this.selecting) return this._hitDrawing(point, selectionHandle);
         const selected = this._selected();
         if (selected && !['text', 'marker'].includes(selected.type)) {
             const handle = this._selectedHandleAt(selected, point);
@@ -258,6 +263,13 @@ export class Editor {
 
     get sizeTarget() {
         return this._selected()?.type ?? (DRAWING_TOOLS.includes(this.tool) ? this.tool : null);
+    }
+
+    setCtrlSelect(on) {
+        this.ctrlSelect = Boolean(on);
+        // A selection only exists while selecting; releasing Ctrl returns to drawing with the active tool.
+        // A drag in progress finishes first: pointerUp deselects then.
+        if (!this.selecting && !this._gesture) this.selectedId = null;
     }
 
     setTool(tool) {
@@ -318,7 +330,7 @@ export class Editor {
         if (!this.selection) return this._beginSelect(point);
         const target = this.hitTarget(point);
         if (target.kind === 'selection-handle') {
-            if (this.tool === 'select') this.selectedId = null;
+            if (this.selecting) this.selectedId = null;
             this._gesture = {
                 kind: 'selection-resize',
                 handle: target.handle,
@@ -327,7 +339,7 @@ export class Editor {
             };
             return null;
         }
-        if (this.tool === 'select') return this._pointerDownSelect(point, clickCount, target);
+        if (this.selecting) return this._pointerDownSelect(point, clickCount, target);
         if (target.kind === 'canvas') return this._pointerDownWithTool(point);
         return null;
     }
@@ -523,24 +535,31 @@ export class Editor {
         if (!gesture) return null;
         this.pointerMove(point, options);
         if (gesture.kind === 'select') {
-            this.selection =
-                distance(point, gesture.start) < DRAG_THRESHOLD
-                    ? (gesture.window ?? this._monitorRect(gesture.monitor))
-                    : fromPoints(gesture.start, clampPoint(point, gesture.monitor));
-            if (this.selection && (!this.selection.width || !this.selection.height)) this.selection = null;
-            this.draft = null;
-            this.hover = null;
+            this._finishSelect(point, gesture);
         } else if (gesture.kind === 'draw') {
             if (hasVisibleGeometry(this.draft)) {
                 this.annotations.push(this.draft);
                 this._commit(gesture.before);
             }
             this.draft = null;
+        } else if (gesture.kind === 'selection-move' || gesture.kind === 'selection-resize') {
+            this.history.commitSelection(gesture.original, this.selection);
         } else if (gesture.before) {
             this._commit(gesture.before);
         }
         this._gesture = null;
+        if (!this.selecting) this.selectedId = null;
         return null;
+    }
+
+    _finishSelect(point, gesture) {
+        this.selection =
+            distance(point, gesture.start) < DRAG_THRESHOLD
+                ? (gesture.window ?? this._monitorRect(gesture.monitor))
+                : fromPoints(gesture.start, clampPoint(point, gesture.monitor));
+        if (this.selection && (!this.selection.width || !this.selection.height)) this.selection = null;
+        this.draft = null;
+        this.hover = null;
     }
 
     _resizeSelection(rect, handle, point) {
@@ -593,17 +612,19 @@ export class Editor {
     }
 
     undo() {
-        const annotations = this.history.undo(this.annotations);
-        if (!annotations) return false;
-        this.annotations = annotations;
+        const result = this.history.undo(this.annotations);
+        if (!result) return false;
+        this.annotations = result.annotations;
+        if (result.selection) this.selection = { ...result.selection };
         if (!this._selected()) this.selectedId = null;
         return true;
     }
 
     redo() {
-        const annotations = this.history.redo(this.annotations);
-        if (!annotations) return false;
-        this.annotations = annotations;
+        const result = this.history.redo(this.annotations);
+        if (!result) return false;
+        this.annotations = result.annotations;
+        if (result.selection) this.selection = { ...result.selection };
         if (!this._selected()) this.selectedId = null;
         return true;
     }

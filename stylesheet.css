@@ -1,82 +1,225 @@
-/* Toolbar tint and blur are selected together by toolbar.js. */
 .mirx-toolbar {
-    background-gradient-direction: vertical;
-    background-gradient-start: rgba(58, 62, 74, 0.62);
-    background-gradient-end: rgba(22, 24, 32, 0.62);
-    color: #ffffff;
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: 16px;
-    padding: 12px;
-    spacing: 8px;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    spacing: 10px;
 }
-.mirx-toolbar-solid {
-    background-gradient-start: rgba(46, 50, 62, 0.9);
-    background-gradient-end: rgba(24, 26, 34, 0.92);
+.mirx-glass-shadow {
+    border-radius: 30px;
+    background-color: rgba(3, 2, 1, 0);
+    box-shadow: 0 10px 26px 0 rgba(0, 0, 0, 0.42);
 }
-.mirx-row {
-    spacing: 0px;
-}
-.mirx-group {
+.mirx-glass {
     spacing: 4px;
+    padding: 8px 10px;
+    border-radius: 30px;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    background-gradient-direction: vertical;
+    background-gradient-start: rgba(255, 255, 255, 0.12);
+    background-gradient-end: rgba(20, 10, 30, 0.12);
 }
-.mirx-divider {
-    border-left: 1px solid rgba(255, 255, 255, 0.18);
-    height: 20px;
-    margin-left: 5px;
-    margin-right: 6px;
+.mirx-glass-vertical {
+    padding: 10px 8px;
 }
-.mirx-button {
-    border-radius: 10px;
-    background-color: rgba(255, 255, 255, 0.1);
+.mirx-btn {
+    /* St adds the two 1px borders to the content dimensions. */
+    width: 40px;
+    height: 40px;
+    border-radius: 999px;
     border: 1px solid transparent;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
     color: #ffffff;
-    transition-duration: 120ms;
-    -st-icon-style: symbolic;
+    transition-duration: 140ms;
 }
-.mirx-icon-button {
-    width: 36px;
-    height: 36px;
+.mirx-btn-icon {
+    icon-size: 21px;
 }
-.mirx-width-value {
-    min-width: 44px;
-    text-align: center;
+.mirx-btn:hover {
+    background-color: rgba(255, 255, 255, 0.16);
 }
-.mirx-button:hover {
-    background-color: rgba(255, 255, 255, 0.18);
+.mirx-btn:active {
+    background-color: rgba(255, 255, 255, 0.3);
 }
-.mirx-button:active {
-    background-color: rgba(255, 255, 255, 0.26);
-}
-.mirx-button:checked {
-    background-color: rgba(10, 132, 255, 0.55);
-    border-color: rgba(255, 255, 255, 0.35);
-}
-.mirx-button:focus {
+.mirx-btn:focus {
     box-shadow: inset 0 0 0 2px #ffffff;
 }
-.mirx-button:disabled {
-    color: rgba(255, 255, 255, 0.4);
+/* biome-ignore lint/correctness/noUnknownPseudoClass: St uses insensitive for disabled widgets. */
+.mirx-btn:insensitive {
+    color: rgba(255, 255, 255, 0.38);
 }
-.mirx-primary {
-    background-color: rgb(0, 102, 214);
+.mirx-toggle:checked {
+    background-color: rgba(255, 255, 255, 0.24);
+}
+.mirx-tool:checked {
+    background-color: rgba(255, 255, 255, 0.3);
     color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+}
+.mirx-tool:checked:hover {
+    background-color: rgba(255, 255, 255, 0.38);
+}
+.mirx-tool:checked:focus {
+    box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.85);
+}
+.mirx-separator {
+    width: 1px;
+    height: 24px;
+    margin: 0 6px;
+    background-color: rgba(255, 255, 255, 0.26);
+}
+.mirx-separator-vertical {
+    width: 24px;
+    height: 1px;
+    margin: 6px 0;
+    background-color: rgba(255, 255, 255, 0.26);
+}
+.mirx-copy {
+    height: 40px;
+    padding: 0 15px 0 11px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    background-color: rgba(255, 255, 255, 0.28);
+    color: #ffffff;
+    font-size: 1em;
+    font-weight: 700;
+    transition-duration: 140ms;
+}
+.mirx-pill-icon {
+    icon-size: 18px;
+}
+.mirx-pill-content {
+    spacing: 6px;
+}
+.mirx-copy:hover {
+    background-color: rgba(255, 255, 255, 0.36);
+}
+.mirx-copy:active {
+    background-color: rgba(255, 255, 255, 0.2);
+}
+.mirx-copy:focus {
+    box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.85);
+}
+.mirx-stepper {
+    spacing: 5px;
+    padding: 0 4px;
+}
+.mirx-size {
+    width: 76px;
+    height: 32px;
+    border-radius: 999px;
+    background-color: rgba(0, 0, 0, 0.34);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.mirx-size-vertical {
+    width: 46px;
+    height: 80px;
+}
+.mirx-size-content {
+    spacing: 6px;
+}
+.mirx-size-label-vertical {
+    min-width: 0;
+    font-size: 0.9em;
+}
+.mirx-step {
+    width: 30px;
+    height: 30px;
+    border-radius: 999px;
+    color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.2);
+    border: 1px solid rgba(255, 255, 255, 0.26);
+    transition-duration: 140ms;
+}
+.mirx-step .mirx-btn-icon {
+    icon-size: 18px;
+}
+.mirx-step:hover {
+    background-color: rgba(255, 255, 255, 0.32);
+}
+.mirx-step:active {
+    background-color: rgba(255, 255, 255, 0.46);
+}
+.mirx-step:focus {
+    border-color: #ffffff;
+    box-shadow: none;
+}
+/* biome-ignore lint/correctness/noUnknownPseudoClass: St uses insensitive for disabled widgets. */
+.mirx-step:insensitive {
+    color: rgba(255, 255, 255, 0.38);
+    background-color: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.1);
+}
+.mirx-size-label {
+    min-width: 3em;
+    text-align: center;
+    font-size: 1em;
     font-weight: 600;
-}
-.mirx-primary:hover {
-    background-color: rgb(20, 120, 235);
-}
-.mirx-primary:active {
-    background-color: rgb(0, 84, 184);
+    color: #ffffff;
 }
 .mirx-swatch {
-    padding: 0;
-    border-radius: 14px;
-    border: 2px solid rgba(255, 255, 255, 0.25);
+    width: 30px;
+    height: 30px;
+    padding: 3px;
+    border-radius: 999px;
+    border: 2px solid transparent;
+    transition-duration: 120ms;
 }
-.mirx-swatch:checked {
+.mirx-swatch:hover {
+    border-color: rgba(255, 255, 255, 0.35);
+}
+.mirx-swatch:focus {
+    border-color: rgba(255, 255, 255, 0.75);
+}
+.mirx-dot {
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    background-gradient-direction: vertical;
+}
+.mirx-dot-red {
+    background-gradient-start: #ff6a5e;
+    background-gradient-end: #ff0000;
+}
+.mirx-dot-yellow {
+    background-gradient-start: #ffe066;
+    background-gradient-end: #ffcc00;
+}
+.mirx-dot-green {
+    background-gradient-start: #5fe39b;
+    background-gradient-end: #00cc66;
+}
+.mirx-dot-blue {
+    background-gradient-start: #5ea6fa;
+    background-gradient-end: #0088ff;
+}
+.mirx-dot-violet {
+    background-gradient-start: #c77be6;
+    background-gradient-end: #cc55ff;
+}
+.mirx-dot-white {
+    background-gradient-start: #ffffff;
+    background-gradient-end: #ffffff;
+}
+.mirx-dot-black {
+    background-gradient-start: #3a393f;
+    background-gradient-end: #000000;
+    border-color: rgba(255, 255, 255, 0.45);
+}
+.mirx-swatch-red:checked {
+    border-color: #ff0000;
+}
+.mirx-swatch-yellow:checked {
+    border-color: #ffcc00;
+}
+.mirx-swatch-green:checked {
+    border-color: #00cc66;
+}
+.mirx-swatch-blue:checked {
+    border-color: #0088ff;
+}
+.mirx-swatch-violet:checked {
+    border-color: #cc55ff;
+}
+.mirx-swatch-white:checked {
     border-color: #ffffff;
+}
+.mirx-swatch-black:checked {
+    border-color: #a5a2ae;
 }
 .mirx-tooltip {
     background-color: rgba(0, 0, 0, 0.9);
