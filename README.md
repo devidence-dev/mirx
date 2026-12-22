@@ -20,7 +20,7 @@ Targets **GNOME Shell 50 on Wayland**, tested on Ubuntu 26.04 LTS (GNOME Shell 5
 - 🎯 **Three ways to select**: drag an area, click a window, or click empty space (desktop or top bar) or press Ctrl+A for the whole monitor under the pointer. A selection stays within one monitor.
 - 🔍 **Magnifier** with a band crosshair and live cursor coordinates.
 - 📐 **Alignment guides**: thin guides span the monitor under the pointer, with a single compact thin cross on the pixel you are aiming at. Coordinates keep their `x:`/`y:` badge beside the pointer.
-- ✏️ **Annotation tools**: arrow, rectangle, ellipse, numbered marker, highlighter, pixelate and text. Seven colours, stroke width 1-30 px.
+- ✏️ **Annotation tools**: arrow, rectangle, ellipse, numbered marker, highlighter, pixelate and text. Seven colours, stroke width 1-30 px. Change the width of a selected annotation with the mouse wheel.
 - ① **Numbered markers** that renumber themselves when you delete one.
 - ◐ **Gradient toggle** for arrows, rectangles, ellipses and markers.
 - ↩️ **Undo / redo** per gesture, including moving or resizing the capture box by dragging. Nudging the selection with the arrow keys is not undoable.
@@ -92,7 +92,7 @@ Annotations keep their screen position when you adjust the selection. Each annot
 | Shift (while drawing an ellipse) | Perfect circle                                                                                                                           |
 | Enter / Shift+Enter (text)       | Confirm / add a new line                                                                                                                 |
 
-Mouse: a new capture has no tool chosen (nothing highlighted). In that idle state the cursor is the normal arrow inside the selection, dragging inside does nothing, and only the eight handles resize the selection. Choose the select/move tool (click it or press V) to drag the selection by its empty interior, click an annotation to select, move or resize it, or double-click text to change its content.
+Mouse: a new capture has no tool chosen (nothing highlighted). In that idle state the cursor is the normal arrow inside the selection, dragging inside does nothing, and only the eight handles resize the selection. Choose the select/move tool (click it or press V) to drag the selection by its empty interior, click an annotation to select, move or resize it, or double-click text to change its content. With an annotation selected (select/move tool or held Ctrl), scroll up to make it thicker and down to make it thinner; consecutive steps undo together.
 
 ## ⚙️ Preferences
 

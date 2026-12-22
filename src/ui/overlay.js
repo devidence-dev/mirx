@@ -34,6 +34,9 @@ function cursorType(name) {
     }[name];
 }
 
+// Absorbs IEEE-754 drift in accumulated smooth-scroll deltas.
+const SCROLL_EPSILON = 1e-9;
+
 /** Translates Shell events into editor actions, and presents the frozen session. */
 export class Overlay {
     constructor({
@@ -64,6 +67,8 @@ export class Overlay {
         this._grab = null;
         this._lastClick = null;
         this._control = null;
+        this._scrollSelectedId = null;
+        this._scrollRemainder = 0;
         const [x, y] = global.get_pointer();
         this._point = { x, y };
         const width = global.stage.width,
@@ -160,6 +165,7 @@ export class Overlay {
             const type = event.type();
             if (type === Clutter.EventType.KEY_PRESS) return this._key(event);
             if (type === Clutter.EventType.KEY_RELEASE) return this._keyRelease(event);
+            if (type === Clutter.EventType.SCROLL) return this._scroll(event);
             if (this._dragging && type === Clutter.EventType.MOTION) return this._motion(event);
             if (this._dragging && type === Clutter.EventType.BUTTON_RELEASE) return this._release(event);
             return Clutter.EVENT_PROPAGATE;
@@ -254,6 +260,35 @@ export class Overlay {
         this._refresh();
         if (timed) console.debug(`mirx-perf motion ms=${(GLib.get_monotonic_time() - start) / 1000}`);
         return this._dragging ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+    }
+
+    _scroll(event) {
+        if (this._busy || this._dragging || this._textEdit || this.editor.selectedId === null || this._isControl(event))
+            return Clutter.EVENT_PROPAGATE;
+        // The same notch arrives as a discrete and an emulated event; count only the real one.
+        if (event.get_flags() & Clutter.EventFlags.FLAG_POINTER_EMULATED) return Clutter.EVENT_PROPAGATE;
+        const steps = this._scrollSteps(event);
+        if (steps === null) return Clutter.EVENT_PROPAGATE;
+        if (steps !== 0 && this.editor.scrollWidth(steps)) this._refresh();
+        return Clutter.EVENT_STOP;
+    }
+
+    // Whole width steps for a vertical wheel event, or null when the event is not one.
+    _scrollSteps(event) {
+        const direction = event.get_scroll_direction();
+        if (direction === Clutter.ScrollDirection.UP || direction === Clutter.ScrollDirection.DOWN) {
+            this._scrollRemainder = 0;
+            return direction === Clutter.ScrollDirection.UP ? 1 : -1;
+        }
+        if (direction !== Clutter.ScrollDirection.SMOOTH) return null;
+        const dy = event.get_scroll_delta()[1];
+        if (!Number.isFinite(dy) || dy === 0) return null;
+        // The epsilon absorbs float drift, so ten -0.1 deltas make exactly one step.
+        const total = this._scrollRemainder - dy;
+        const steps = Math.trunc(total + Math.sign(total) * SCROLL_EPSILON);
+        const remainder = total - steps;
+        this._scrollRemainder = Math.abs(remainder) < SCROLL_EPSILON ? 0 : remainder;
+        return steps;
     }
 
     _key(event) {
@@ -430,6 +465,10 @@ export class Overlay {
     }
 
     _refresh() {
+        if (this.editor.selectedId !== this._scrollSelectedId) {
+            this._scrollSelectedId = this.editor.selectedId;
+            this._scrollRemainder = 0;
+        }
         const { selection, monitor } = this.editor;
         if (selection) {
             this._refreshToolbar(selection, monitor);

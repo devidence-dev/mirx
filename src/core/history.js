@@ -19,22 +19,35 @@ export class CommandHistory {
 
     // Annotations are always inserted in creation order. Store their positions so
     // deletion, undo and redo also restore the original stacking and marker numbers.
-    commit(before, value) {
+    commit(before, value, { coalesceKey } = {}) {
         const oldById = new Map(before.map((annotation) => [annotation.id, annotation]));
         const newById = new Map(value.map((annotation) => [annotation.id, annotation]));
         const changed = new Set();
-        for (const [id, annotation] of oldById) {
-            if (JSON.stringify(annotation) !== JSON.stringify(newById.get(id))) changed.add(id);
-        }
-        for (const id of newById.keys()) {
-            if (!oldById.has(id)) changed.add(id);
+        for (const id of new Set([...oldById.keys(), ...newById.keys()])) {
+            if (JSON.stringify(oldById.get(id)) !== JSON.stringify(newById.get(id))) changed.add(id);
         }
         if (!changed.size) return false;
-        const records = (annotations) =>
+        const records = (annotations, ids = changed) =>
             annotations.flatMap((annotation, index) =>
-                changed.has(annotation.id) ? [{ index, annotation: { ...annotation } }] : [],
+                ids.has(annotation.id) ? [{ index, annotation: { ...annotation } }] : [],
             );
-        this.undoStack.push({ changed, before: records(before), after: records(value) });
+        const top = this.undoStack.at(-1);
+        if (coalesceKey && top?.coalesceKey === coalesceKey) {
+            // The key names one annotation, so the run keeps its first `before` and only the final `after` changes.
+            const after = records(value, top.changed);
+            if (JSON.stringify(top.before) === JSON.stringify(after)) {
+                this.undoStack.pop();
+                const exposed = this.undoStack.at(-1);
+                if (exposed) delete exposed.coalesceKey;
+            } else {
+                top.after = after;
+            }
+            this.redoStack = [];
+            return true;
+        }
+        const entry = { changed, before: records(before), after: records(value) };
+        if (coalesceKey) entry.coalesceKey = coalesceKey;
+        this.undoStack.push(entry);
         this.redoStack = [];
         return true;
     }
@@ -55,6 +68,8 @@ export class CommandHistory {
     undo(annotations) {
         const command = this.undoStack.pop();
         if (!command) return null;
+        delete command.coalesceKey;
+        if (this.undoStack.length) delete this.undoStack.at(-1).coalesceKey;
         this.redoStack.push(command);
         return {
             annotations: this._restore(annotations, command.changed, command.before),
@@ -65,6 +80,7 @@ export class CommandHistory {
     redo(annotations) {
         const command = this.redoStack.pop();
         if (!command) return null;
+        delete command.coalesceKey;
         this.undoStack.push(command);
         return {
             annotations: this._restore(annotations, command.changed, command.after),

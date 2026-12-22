@@ -1382,3 +1382,246 @@ test('holding Ctrl temporarily selects, moves and resizes without changing the a
     assert.equal(e.annotations.length, 1);
     assert.equal(e.tool, 'arrow');
 });
+
+test('history coalesces consecutive commits with the same key and clears keys on undo/redo', async () => {
+    const { CommandHistory } = await import('../src/core/history.js');
+    const history = new CommandHistory();
+
+    // Multiple commits with the same coalesceKey merge into one undo/redo step.
+    let state = [{ id: 1, type: 'arrow', width: 3 }];
+    assert.equal(history.commit(state, [{ id: 1, type: 'arrow', width: 4 }], { coalesceKey: 'width:1' }), true);
+    assert.equal(
+        history.commit([{ id: 1, type: 'arrow', width: 4 }], [{ id: 1, type: 'arrow', width: 5 }], {
+            coalesceKey: 'width:1',
+        }),
+        true,
+    );
+    state = [{ id: 1, type: 'arrow', width: 5 }];
+    assert.equal(history.undoStack.length, 1);
+    const undone = history.undo(state);
+    assert.deepEqual(undone.annotations, [{ id: 1, type: 'arrow', width: 3 }]);
+    assert.equal(history.canUndo, false);
+    const redone = history.redo(undone.annotations);
+    assert.deepEqual(redone.annotations, [{ id: 1, type: 'arrow', width: 5 }]);
+
+    // Redoing a coalesced entry clears its key so a follow-up commit starts a new entry.
+    assert.equal(
+        history.commit([{ id: 1, type: 'arrow', width: 5 }], [{ id: 1, type: 'arrow', width: 6 }], {
+            coalesceKey: 'width:1',
+        }),
+        true,
+    );
+    assert.equal(history.undoStack.length, 2);
+
+    // An intervening commit without coalesceKey breaks coalescing.
+    const moved = [{ id: 1, type: 'arrow', width: 6, x1: 10 }];
+    history.commit([{ id: 1, type: 'arrow', width: 6 }], moved);
+    assert.equal(history.undoStack.length, 3);
+    history.commit(moved, [{ id: 1, type: 'arrow', width: 7, x1: 10 }], { coalesceKey: 'width:1' });
+    assert.equal(history.undoStack.length, 4);
+
+    // Different coalesceKey starts a new entry.
+    history.commit([{ id: 1, type: 'arrow', width: 7, x1: 10 }], [{ id: 1, type: 'arrow', width: 8, x1: 10 }], {
+        coalesceKey: 'width:2',
+    });
+    assert.equal(history.undoStack.length, 5);
+
+    // Net-zero run pops the top entry and leaves prior history intact.
+    history.commit([{ id: 1, type: 'arrow', width: 8, x1: 10 }], [{ id: 1, type: 'arrow', width: 7, x1: 10 }], {
+        coalesceKey: 'width:2',
+    });
+    assert.equal(history.undoStack.length, 4);
+
+    // Undoing an intervening commit clears the key on the newly exposed top entry.
+    const afterUndo = history.undo([{ id: 1, type: 'arrow', width: 7, x1: 10 }]);
+    assert.equal(history.undoStack.length, 3);
+    assert.equal(history.undoStack.at(-1).coalesceKey, undefined);
+    history.commit(afterUndo.annotations, [{ id: 1, type: 'arrow', width: 8, x1: 10 }], { coalesceKey: 'width:1' });
+    assert.equal(history.undoStack.length, 4);
+});
+
+test('a net-zero coalesced run clears the key of the entry it exposes', async () => {
+    const { CommandHistory } = await import('../src/core/history.js');
+    const history = new CommandHistory();
+    const state = (bWidth, cWidth) => [
+        { id: 'b', type: 'arrow', width: bWidth },
+        { id: 'c', type: 'arrow', width: cWidth },
+    ];
+    history.commit(state(1, 1), state(2, 1), { coalesceKey: 'width:b' });
+    history.commit(state(2, 1), state(2, 2), { coalesceKey: 'width:c' });
+    // Net-zero run on c pops its entry and exposes the width:b entry.
+    assert.equal(history.commit(state(2, 2), state(2, 1), { coalesceKey: 'width:c' }), true);
+    assert.equal(history.undoStack.length, 1);
+    // A new width:b step must start its own entry, not merge into the exposed one.
+    history.commit(state(2, 1), state(3, 1), { coalesceKey: 'width:b' });
+    assert.equal(history.undoStack.length, 2);
+});
+
+test('scrollWidth steps, clamps to 1..30, ignores no selection and handles legacy missing width', () => {
+    const patches = [];
+    const e = new Editor({
+        monitors,
+        windows,
+        width: 3,
+        onPreferenceChange: (patch) => patches.push(patch),
+    });
+    selection(e);
+
+    // No selection: idle, drawing tool active, and Ctrl held are all no-ops.
+    assert.equal(e.scrollWidth(1), false);
+    e.setTool('arrow');
+    assert.equal(e.scrollWidth(1), false);
+    e.setCtrlSelect(true);
+    assert.equal(e.scrollWidth(1), false);
+    e.setCtrlSelect(false);
+    assert.equal(e.style.width, 3);
+    assert.deepEqual(e.toolWidths, {});
+    assert.equal(e.history.undoStack.length, 0);
+    assert.deepEqual(patches, []);
+
+    draw(e, 'arrow', { x: 80, y: 80 }, { x: 200, y: 120 });
+    e.selectedId = e.annotations[0].id;
+    const baseHistory = e.history.undoStack.length;
+
+    // Invalid steps are rejected.
+    assert.equal(e.scrollWidth(0), false);
+    assert.equal(e.scrollWidth(0.5), false);
+    assert.equal(e.scrollWidth(Number.NaN), false);
+    assert.equal(e.history.undoStack.length, baseHistory);
+    assert.deepEqual(patches, []);
+
+    // Upward and downward steps adjust the selected annotation.
+    assert.equal(e.scrollWidth(1), true);
+    assert.equal(e.annotations[0].width, 4);
+    assert.equal(e.scrollWidth(-1), true);
+    assert.equal(e.annotations[0].width, 3);
+    // Net-zero run (+1 then -1) leaves no undo entry.
+    assert.equal(e.history.undoStack.length, baseHistory);
+
+    // Clamp at lower limit 1 and upper limit 30 with no extra undo entry or patch.
+    e.annotations[0].width = 1;
+    patches.length = 0;
+    assert.equal(e.scrollWidth(-1), false);
+    assert.equal(e.annotations[0].width, 1);
+    assert.equal(e.history.undoStack.length, baseHistory);
+    assert.deepEqual(patches, []);
+
+    e.annotations[0].width = 30;
+    assert.equal(e.scrollWidth(1), false);
+    assert.equal(e.annotations[0].width, 30);
+    assert.equal(e.history.undoStack.length, baseHistory);
+    assert.deepEqual(patches, []);
+
+    // Legacy annotation with missing width uses style.width as base and writes explicit valid width.
+    delete e.annotations[0].width;
+    assert.equal(e.scrollWidth(1), true);
+    assert.equal(e.annotations[0].width, 4);
+    assert.equal(e.toolWidths.arrow, 4);
+    assert.deepEqual(patches, [{ toolWidth: { tool: 'arrow', width: 4 } }]);
+});
+
+test('scrollWidth coalesces consecutive steps, updates remembered size and separates edits/annotations/undo', () => {
+    const patches = [];
+    const e = new Editor({
+        monitors,
+        windows,
+        width: 3,
+        onPreferenceChange: (patch) => patches.push(patch),
+    });
+    selection(e);
+    draw(e, 'arrow', { x: 80, y: 80 }, { x: 200, y: 120 });
+    const arrowId = e.annotations[0].id;
+    e.selectedId = arrowId;
+    const baseHistory = e.history.undoStack.length;
+
+    // Ten consecutive steps produce one undo entry and remember final width.
+    for (let i = 0; i < 10; i++) assert.equal(e.scrollWidth(1), true);
+    assert.equal(e.annotations[0].width, 13);
+    assert.equal(e.history.undoStack.length, baseHistory + 1);
+    assert.equal(e.toolWidths.arrow, 13);
+    assert.deepEqual(patches.at(-1), { toolWidth: { tool: 'arrow', width: 13 } });
+
+    // One undo restores original width without reverting remembered preference; redo restores final width.
+    assert.equal(e.undo(), true);
+    assert.equal(e.annotations[0].width, 3);
+    assert.equal(e.toolWidths.arrow, 13);
+    assert.equal(e.redo(), true);
+    assert.equal(e.annotations[0].width, 13);
+
+    // Intervening move breaks coalescing.
+    drag(e, { x: 110, y: 90 }, { x: 130, y: 110 });
+    assert.equal(e.scrollWidth(1), true);
+    assert.equal(e.annotations[0].width, 14);
+    assert.equal(e.undo(), true);
+    assert.equal(e.annotations[0].width, 13);
+    assert.equal(e.annotations[0].x1, 100);
+    assert.equal(e.undo(), true);
+    assert.equal(e.annotations[0].width, 13);
+    assert.equal(e.annotations[0].x1, 80);
+
+    // Scroll after undo starts a new entry instead of merging into the exposed older run.
+    e.annotations[0].width = 3;
+    const freshBase = e.history.undoStack.length;
+    e.scrollWidth(1);
+    e.scrollWidth(1);
+    assert.equal(e.annotations[0].width, 5);
+    drag(e, { x: 110, y: 90 }, { x: 120, y: 90 });
+    assert.equal(e.undo(), true);
+    assert.equal(e.scrollWidth(1), true);
+    assert.equal(e.annotations[0].width, 6);
+    assert.equal(e.history.undoStack.length, freshBase + 2);
+    assert.equal(e.undo(), true);
+    assert.equal(e.annotations[0].width, 5);
+
+    // Different annotation starts a new undo entry.
+    draw(e, 'rectangle', { x: 220, y: 120 }, { x: 320, y: 200 });
+    const rectId = e.annotations[1].id;
+    e.selectedId = arrowId;
+    assert.equal(e.scrollWidth(1), true);
+    e.selectedId = rectId;
+    assert.equal(e.scrollWidth(2), true);
+    const arrowWidth = e.annotations[0].width;
+    const rectWidth = e.annotations[1].width;
+    assert.equal(e.undo(), true);
+    assert.equal(e.annotations[0].width, arrowWidth);
+    assert.equal(e.annotations[1].width, rectWidth - 2);
+});
+
+test('scrollWidth adjusts text, marker, highlighter and pixelate widths and re-measures text', () => {
+    const e = new Editor({
+        monitors,
+        windows,
+        width: 3,
+        measureText: ({ text, width }) => ({ width: text.length * width * 2, height: width * 3 }),
+    });
+    selection(e);
+
+    const textId = e.addText({ x: 90, y: 200 }, 'hello');
+    e.setTool('marker');
+    place(e, { x: 120, y: 120 });
+    const markerId = e.annotations.at(-1).id;
+    draw(e, 'highlighter', { x: 80, y: 80 }, { x: 160, y: 100 });
+    const highlighterId = e.annotations.at(-1).id;
+    draw(e, 'pixelate', { x: 200, y: 80 }, { x: 280, y: 140 });
+    const pixelateId = e.annotations.at(-1).id;
+
+    // Text grows and re-measures its bounds.
+    e.selectedId = textId;
+    const text = e.annotations.find((a) => a.id === textId);
+    const initialW = text.x2 - text.x1;
+    const initialH = text.y2 - text.y1;
+    assert.equal(e.scrollWidth(2), true);
+    assert.equal(text.width, 5);
+    assert.equal(text.x2 - text.x1, 50);
+    assert.equal(text.y2 - text.y1, 15);
+    assert.ok(text.x2 - text.x1 > initialW);
+    assert.ok(text.y2 - text.y1 > initialH);
+
+    // Marker, highlighter and pixelate widths update via scrollWidth.
+    for (const id of [markerId, highlighterId, pixelateId]) {
+        const ann = e.annotations.find((a) => a.id === id);
+        e.selectedId = id;
+        assert.equal(e.scrollWidth(1), true);
+        assert.equal(ann.width, 4);
+    }
+});
